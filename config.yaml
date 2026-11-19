@@ -1,6 +1,10 @@
 # Configuração central do gravador de reuniões
 whisper:
-  model: "medium"         # large-v3 | turbo | medium (trocar se lento)
+  model: "turbo"         # faster-whisper: tiny, tiny.en, base, base.en, small, small.en,
+                           # medium, medium.en, large-v1, large-v2, large-v3, large,
+                           # turbo (alias de large-v3-turbo), distil-small.en,
+                           # distil-medium.en, distil-large-v2, distil-large-v3.
+                           # Também aceita nome de modelo compatível no Hub ou caminho local.
   device: "auto"           # auto | cpu | cuda | mps
   compute_type: "auto"     # auto | int8 | float16
 
@@ -43,6 +47,8 @@ llm:
       type: "openai"
       base_url: "http://100.87.71.48:1234/v1"
       model: "qwen3.8-27b-splash"
+      connect_timeout_seconds: 30
+      read_timeout_seconds: 900
 
     openrouter:
       type: "openai"

@@ -1,6 +1,6 @@
 # Gravador de Reuniões
 
-Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Zoom web, YouTube), transcreve com **Whisper**, separa as vozes com **diarização (pyannote)** e gera **notas, resumo e plano de ação** com um LLM local — por padrão via **llama.cpp**, com opções de LM Studio, Ollama local ou Ollama Cloud, orquestrado pelo OpenWork.
+Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Zoom web, YouTube), transcreve com **Whisper**, separa as vozes com **diarização (pyannote)** e gera **notas, resumo e plano de ação** com um LLM — por padrão via **llama.cpp**, com opções de LM Studio, Ollama local/cloud e OpenRouter, orquestrado pelo OpenWork.
 
 > **Como funciona:** a extensão do Chrome captura o áudio da aba + seu microfone e envia para um servidor local. O processamento (transcrição → diarização → notas) é disparado por você no chat do OpenWork, usando skills e scripts — não é um pipeline automático.
 
@@ -11,10 +11,10 @@ Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Z
 - 🎙️ **Gravação no navegador** — captura o áudio da aba (participantes, vídeo) + seu microfone, mixados em um único arquivo
 - 📝 **Transcrição** — Whisper (faster-whisper, local) com timestamps
 - 👥 **Diarização de vozes** — pyannote separa os falantes automaticamente ("Falante 1", "Falante 2"...)
-- 📋 **Notas automáticas** — resumo executivo, tópicos, decisões e plano de ação gerados por LLM (Ollama local ou cloud)
+- 📋 **Notas automáticas** — resumo executivo, tópicos, decisões e plano de ação gerados pelo perfil LLM selecionado; inclui lista padrão de participantes (Felipe Armel quando há captura de microfone e rótulos `SPEAKER_XX` para vozes não identificadas)
 - 🗂️ **Material organizado** — áudios, transcrições e notas separados do código, em `99_material/` (ordena no fim do Finder)
-- 🧹 **Limpeza automática** — áudios com mais de 30 dias são apagados (mantendo transcrições e notas)
-- 🔒 **100% local** — exceto a opção de usar Ollama cloud (com sua API key)
+- 🧹 **Limpeza automática** — áudios com mais de 5 dias são apagados por padrão (mantendo transcrições e notas; ajuste em `config.yaml`)
+- 🔒 **Processamento local por padrão** — provedores cloud (Ollama Cloud e OpenRouter) são opcionais e exigem suas credenciais
 
 ---
 
@@ -36,8 +36,8 @@ projeto/
 │   ├── 01_transcrever.py   ← Whisper: áudio → transcrição com timestamps
 │   ├── 02_diarizar.py      ← pyannote: áudio → segmentos de fala por voz
 │   ├── 03_alinhar.py       ← cruza transcrição + diarização → .md diarizado
-│   ├── 04_notas.py         ← Ollama: transcrição → resumo + plano de ação
-│   ├── 05_limpar.py        ← apaga áudios com mais de 30 dias
+│   ├── 04_notas.py         ← LLM configurado: transcrição → resumo + plano de ação
+│   ├── 05_limpar.py        ← apaga áudios conforme a retenção configurada
 │   ├── 06_pendentes.py     ← lista eventos com áudio mas sem notas (pendentes)
 │   ├── 07_processar.py     ← inicia, consulta e retoma jobs locais sob demanda
 │   ├── common.py           ← config + caminhos compartilhados
@@ -74,7 +74,7 @@ projeto/
 | **Python 3.11+** | `brew install python@3.11` | Scripts e servidor |
 | **ffmpeg** | `brew install ffmpeg` | Conversão e mixagem de áudio |
 | **Chrome** | google.com/chrome | Extensão (Manifest V3) |
-| **Ollama** | ollama.com | Geração de notas (local) |
+| **Servidor de modelo LLM** | llama.cpp, LM Studio, Ollama ou OpenRouter | Geração de notas; o perfil ativo é definido em `config.yaml` |
 | **Conta HuggingFace** | huggingface.co | Token para baixar modelos de diarização (grátis) |
 | **OpenWork Desktop** (ou OpenCode CLI) | openworklabs.com | Orquestração agêntica: skills, processamento e automações |
 
@@ -95,10 +95,9 @@ cp .env.example .env
 #   https://huggingface.co/pyannote/speaker-diarization-3.1
 #   https://huggingface.co/pyannote/segmentation-3.0
 
-# 3. Subir o servidor local (cria o venv e instala as dependências na 1ª vez)
-./start.sh
-# → deve imprimir algo como "Uvicorn running on http://127.0.0.1:8765"
-# → deixe este terminal aberto enquanto for gravar
+# 3. Subir o servidor local
+#    Peça "sobe o servidor" no chat ou use o botão "Ligar servidor" da extensão
+#    O servidor é iniciado desacoplado via launchd; não rode ./start.sh em primeiro plano.
 
 # 4. Carregar a extensão no Chrome
 #    a) Abra chrome://extensions
@@ -106,7 +105,7 @@ cp .env.example .env
 #    c) Clique em "Carregar sem compactação" (Load unpacked)
 #    d) Selecione a pasta extension/ do projeto
 
-# 5. Registrar o controle automático do servidor no Chrome (uma vez)
+# 5. (Opcional) Registrar o controle do servidor pelo popup do Chrome (uma vez)
 #    Copie o ID de 32 letras em chrome://extensions e execute:
 EXTENSION_ID=<id-da-extensao> ./native_host/install_native_host.sh
 #    Depois recarregue a extensão em chrome://extensions.
@@ -119,7 +118,7 @@ curl http://127.0.0.1:8765/health
 
 Depois da instalação do host, o popup mostra o estado do servidor e oferece **Ligar servidor** e **Desligar servidor**. O desligamento pede confirmação; se houver uma gravação, ela é encerrada e o servidor confirma o salvamento antes de ser parado. O processamento da gravação continua sendo solicitado manualmente no chat.
 
-> **Nota sobre os modelos:** o `config.yaml` usa `llm.active: llama-cpp` por padrão, apontando para `http://100.87.71.48:18080/v1` com o modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Para escolher outro modelo numa solicitação de processamento, diga qual modelo usar: `gemma-4-26b-a4b-it-q4_k_m` ou `qwen3.5-35b-a3b-q4_k_m`. Os demais perfis (`ollama-local`, `ollama-cloud`, `llm-studio` e `openrouter`) continuam configurados em `llm.providers`; para perfis que exigem autenticação, preencha a variável indicada no `.env`.
+> **Nota sobre os modelos:** o `config.yaml` usa `llm.active: llama-cpp` por padrão, apontando para `http://100.87.71.48:18080/v1` com o modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Os perfis `ollama-local`, `ollama-cloud`, `llm-studio` e `openrouter` também estão configurados em `llm.providers`. Para perfis que exigem autenticação, configure com segurança a variável de ambiente indicada em `api_key_env`.
 
 ---
 
@@ -145,13 +144,15 @@ O agente inicia um job local independente do tempo limite da resposta do chat. O
 - `99_material/<evento>/transcricoes/<nome>.md` — falas diarizadas com timestamps
 - `99_material/<evento>/notas/<nome>.md` — resumo executivo, tópicos, decisões, plano de ação
 
+As notas começam com uma lista de participantes. Quando o áudio bruto confirma a captura do microfone, Felipe Armel é listado automaticamente; os demais falantes permanecem como `SPEAKER_XX` até serem identificados. Se você pedir uma versão Word ou a identificação dos participantes, os nomes informados podem ser incluídos sem adivinhar a correspondência dos rótulos.
+
 O processamento é iniciado somente quando você pede, para uma gravação ou para o snapshot atual de todas as pendentes. Em lote, os eventos são processados um por vez. Não há agendamento recorrente.
 
 **Geração de notas com map-reduce:** reuniões longas são divididas em **blocos de ~10 min com 2 min de sobreposição** — cada bloco é resumido separadamente (map) e os resumos são consolidados no documento final (reduce). Isso reduz o tempo de processamento em **~87%** (26 min → 3,5 min numa reunião de 39 min) e **melhora a qualidade** (o modelo não perde detalhes do meio da reunião). Reuniões curtas (≤ 10 min) usam o prompt único direto, sem overhead.
 
 O mesmo prompt é usado nos modelos local e Cloud. Ele exige preservar nomes, empresas, números, datas, decisões, responsáveis e prazos, sem inventar informações, mantendo a saída concisa.
 
-Você também pode pedir para trocar o modelo para uma gravação: *"usa o qwen3.5-35b-a3b-q4_k_m nesta gravação"*. O modelo padrão permanece o Qwen3.6.
+Você também pode pedir para usar um ID de modelo diferente em uma gravação específica; o override vale apenas para aquele job e não altera `config.yaml`.
 
 ### 3. Acompanhar o processamento
 
@@ -165,7 +166,7 @@ Você também pode pedir para trocar o modelo para uma gravação: *"usa o qwen3
 ### 4. Limpar material antigo
 
 - **Manual:** peça *"limpa o material"* no chat
-- **Automático:** a automação diária (08:00) apaga áudios com mais de 30 dias, mantendo transcrições e notas
+- **Automático:** a automação diária (08:00) apaga áudios além do período de retenção configurado (5 dias por padrão), mantendo transcrições e notas
 
 ---
 
@@ -173,7 +174,7 @@ Você também pode pedir para trocar o modelo para uma gravação: *"usa o qwen3
 
 | Horário | Automação | O que faz |
 |---|---|---|
-| **08:00** | Limpeza de material | Apaga a pasta `audio/` de eventos com mais de 30 dias, mantendo transcrições e notas |
+| **08:00** | Limpeza de material | Apaga a pasta `audio/` de eventos além do período de retenção configurado (5 dias por padrão), mantendo transcrições e notas |
 
 > **Processamento de gravações:** sob demanda no chat; a execução local é desacoplada do timeout do chat. Não há processamento agendado.
 
@@ -199,14 +200,14 @@ Você também pode pedir para trocar o modelo para uma gravação: *"usa o qwen3
 | **Pipeline** | numpy | 1.26.* | `scripts/requirements.txt` (compatível com pyannote) |
 | **Pipeline** | requests | — | `scripts/requirements.txt` |
 | **Sistema** | ffmpeg | 8.x (brew) | `brew install ffmpeg` |
-| **Sistema** | Ollama | — | `ollama.com` (modelos locais ou cloud) |
+| **Sistema** | Servidor LLM | — | llama.cpp, LM Studio, Ollama local/cloud ou OpenRouter, conforme o perfil ativo |
 | **Sistema** | Chrome | — | Extensão MV3 |
 | **Sistema** | HuggingFace token | — | `.env` (`HUGGINGFACE_TOKEN=`) |
 | **Orquestração** | OpenWork Desktop / OpenCode CLI | — | Skills + automações (ver nota acima) |
 
-**Modelos do Ollama (locais, `ollama list`):** `qwen3.6:35b-mlx`, `gemma4:26b-mlx`, `qwen3.8:27b-mlx`, `nemotron-3.5-lightning:30b-a3b`, `ornith-1.5:35b` — configure no perfil `llm.providers.ollama-local`.
+**Modelo de notas ativo:** perfil `llama-cpp`, modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Os modelos dos perfis alternativos são definidos em `llm.providers` no `config.yaml`.
 
-**Modelos do Whisper:** `medium` (padrão atual, mais rápido e estável) ou `large-v3` (melhor qualidade, ~2x mais lento) — em `config.yaml`.
+**Modelos do Whisper:** o padrão atual é `small`. O `faster-whisper` também aceita modelos como `tiny`, `base`, `medium`, `large-v3`, `turbo` e variantes compatíveis; o idioma de transcrição do pipeline está fixado em português. Configure em `whisper.model` no `config.yaml`.
 
 ---
 
@@ -214,25 +215,26 @@ Você também pode pedir para trocar o modelo para uma gravação: *"usa o qwen3
 
 | Chave | Descrição | Padrão |
 |---|---|---|
-| `whisper.model` | Modelo do Whisper (`medium` mais rápido e estável, `large-v3` melhor qualidade) | `medium` |
+| `whisper.model` | ID de modelo aceito pelo `faster-whisper` | `small` |
 | `diarizacao.min_speakers` / `max_speakers` | Limites de falantes (null = automático) | `null` |
 | `llm.active` | Perfil ativo: `llama-cpp`, `ollama-local`, `ollama-cloud`, `llm-studio` ou `openrouter` | `llama-cpp` |
 | `llm.providers.llama-cpp` | llama.cpp compatível com OpenAI: URL e modelo padrão | `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` |
 | `llm.providers.ollama-local` | Ollama local: URL e modelo | `qwen3.6:35b-a3b-q4_K_M` |
 | `llm.providers.ollama-cloud` | Ollama Cloud: URL, modelo, chave, tokens e raciocínio | `glm-5.3-flash:cloud` |
-| `llm.providers.llm-studio` | LM Studio: URL e modelo compatíveis com OpenAI | `qwen/qwen3.5-35b-a3b` |
-| `llm.providers.openrouter` | OpenRouter: URL, modelo, chave, tokens e tentativas | `openai/gpt-4o-mini` |
-| `limpeza.dias_retencao_audio` | Dias de retenção dos áudios | `30` |
+| `llm.providers.llm-studio` | LM Studio: URL e modelo compatíveis com OpenAI | `qwen3.8-27b-splash` |
+| `llm.providers.openrouter` | OpenRouter: URL, modelo, chave, tokens e tentativas | `MiMo-V2.6-Flash` |
+| `limpeza.dias_retencao_audio` | Dias de retenção dos áudios | `5` |
 
 ---
 
 ## 🧪 Testes
 
 ```bash
-.venv/bin/python -m pytest scripts/ server/ -v
+.venv/bin/python -m pytest scripts/ server/ native_host/ -v
+node --test extension/*.test.js
 ```
 
-Cobre: alinhamento de falas, geração de prompt de notas, limpeza de áudios antigos, listagem de pendentes e o fluxo de armazenamento/mixagem do servidor.
+Cobre: pipeline e scripts (incluindo `native_host/`) com pytest, além dos testes da extensão Chrome com Node.js.
 
 ---
 
@@ -240,10 +242,10 @@ Cobre: alinhamento de falas, geração de prompt de notas, limpeza de áudios an
 
 | Problema | Solução |
 |---|---|
-| Popup diz "Servidor offline" | Rode `./start.sh` — ou peça *"sobe o servidor"* no chat |
+| Popup diz "Servidor offline" | Use o botão **Ligar servidor** no popup ou peça *"sobe o servidor"* no chat; não rode `./start.sh` em primeiro plano |
 | Diarização falha com erro de token | Confira o `.env` (HUGGINGFACE_TOKEN) e se aceitou os termos dos 2 modelos |
-| Whisper muito lento | Troque `whisper.model` para `medium` no `config.yaml` |
-| Notas falham (Ollama parado) | Rode `ollama serve` ou peça para usar Ollama cloud |
+| Whisper muito lento | Escolha um modelo menor, como `small` ou `base`, em `whisper.model` no `config.yaml` |
+| Notas falham | Confira se o provedor selecionado em `llm.active` está acessível e, se necessário, se a variável configurada em `api_key_env` está disponível |
 | Diarização com rótulos demais | Ajuste `diarizacao.min_speakers`/`max_speakers` no `config.yaml` |
 | Gravação interrompida (aba fechada) | O que chegou ao servidor é salvo mesmo assim — processe o arquivo parcial |
 

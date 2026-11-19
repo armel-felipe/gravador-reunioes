@@ -5,6 +5,8 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import notas
+
 from notas import (
     _write_notes_atomic,
     chamar_ollama,
@@ -15,6 +17,43 @@ from notas import (
     montar_prompt_map,
     montar_prompt_reduce,
 )
+
+def test_montar_secao_participantes_lista_speakers_e_microfone():
+    transcricao = (
+        "**[00:00:00] SPEAKER_00:** fala\n"
+        "**[00:00:01] SPEAKER_01:** fala\n"
+        "**[00:00:02] SPEAKER_00:** fala repetida"
+    )
+
+    secao = notas.montar_secao_participantes(transcricao, microfone_capturado=True)
+
+    assert secao == (
+        "## Participantes\n\n"
+        "- Felipe Armel (microfone)\n"
+        "- SPEAKER_00\n"
+        "- SPEAKER_01"
+    )
+
+
+def test_montar_secao_participantes_sem_microfone_nao_inclui_felipe():
+    secao = notas.montar_secao_participantes(
+        "**[00:00:00] SPEAKER_02:** fala",
+        microfone_capturado=False,
+    )
+
+    assert "Felipe Armel" not in secao
+    assert "- SPEAKER_02" in secao
+
+
+def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
+    notas_md = "# Notas — evento\n\n## Resumo executivo\n\nResumo.\n"
+    secao = "## Participantes\n\n- Felipe Armel (microfone)"
+
+    resultado = notas.inserir_secao_participantes(notas_md, secao)
+
+    assert resultado.startswith("# Notas — evento\n\n## Participantes\n")
+    assert resultado.count("## Participantes") == 1
+    assert "## Resumo executivo" in resultado
 
 
 def test_montar_prompt_inclui_transcricao():
@@ -103,7 +142,8 @@ def test_chamar_lmstudio_usa_api_openai_compatível(monkeypatch):
 
     monkeypatch.setattr("notas.requests.post", fake_post)
     cfg = {"llm": {"active": "llm-studio", "providers": {"llm-studio": {
-        "type": "openai", "base_url": "http://localhost:1234/v1", "model": "qwen3.5-35b-a3b"
+        "type": "openai", "base_url": "http://localhost:1234/v1", "model": "qwen3.5-35b-a3b",
+        "connect_timeout_seconds": 30, "read_timeout_seconds": 900,
     }}}}
 
     assert chamar_ollama(cfg, "resuma isto") == "notas geradas"
@@ -114,6 +154,7 @@ def test_chamar_lmstudio_usa_api_openai_compatível(monkeypatch):
         "stream": False,
     }
     assert chamadas["headers"] == {}
+    assert chamadas["timeout"] == (30, 900)
 
 
 def test_llama_cpp_usa_endpoint_openai_compatível(monkeypatch):
@@ -147,17 +188,26 @@ def test_llama_cpp_usa_endpoint_openai_compatível(monkeypatch):
     assert chamadas["timeout"] == 600
 
 
-def test_config_define_llama_cpp_com_qwen36_como_padrao():
+def test_config_define_llama_cpp_profile_com_qwen36():
     config_path = Path(__file__).resolve().parent.parent / "config.yaml"
     with config_path.open(encoding="utf-8") as arquivo:
         cfg = yaml.safe_load(arquivo)
 
-    assert cfg["llm"]["active"] == "llama-cpp"
     assert cfg["llm"]["providers"]["llama-cpp"] == {
         "type": "openai",
         "base_url": "http://100.87.71.48:18080/v1",
         "model": "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact",
     }
+
+
+def test_config_llm_studio_timeouts_are_provider_specific():
+    config_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    with config_path.open(encoding="utf-8") as arquivo:
+        cfg = yaml.safe_load(arquivo)
+
+    assert cfg["llm"]["active"] in cfg["llm"]["providers"]
+    assert cfg["llm"]["providers"]["llm-studio"]["connect_timeout_seconds"] == 30
+    assert cfg["llm"]["providers"]["llm-studio"]["read_timeout_seconds"] == 900
 
 
 def test_llama_cpp_encaminha_ids_alternativos_sem_alterar(monkeypatch):
@@ -375,7 +425,7 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
     monkeypatch.setattr("notas.load_config", lambda: cfg)
     monkeypatch.setattr(
         "notas.audio_paths",
-        lambda _: {"transcricao_md": transcricao_path, "notas_md": notas_path},
+        lambda _: {"evento": tmp_path, "transcricao_md": transcricao_path, "notas_md": notas_path},
     )
     modelos_usados = []
     monkeypatch.setattr(
@@ -387,7 +437,55 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
 
     assert modelos_usados == ["gemma-4-26b-a4b-it-q4_k_m"]
     assert config_path.read_bytes() == original_config
-    assert notas_path.read_text(encoding="utf-8") == "# Notas — evento\n\n# Notas\n"
+    assert notas_path.read_text(encoding="utf-8") == (
+        "# Notas — evento\n\n"
+        "## Participantes\n\n"
+        "- Não foi possível identificar os participantes pela transcrição.\n"
+        "\n# Notas\n"
+    )
+
+
+def test_main_inclui_felipe_quando_microfone_capturado(tmp_path, monkeypatch):
+    evento = tmp_path / "evento"
+    mic = evento / "audio" / "bruto" / "evento_mic.pcm"
+    mic.parent.mkdir(parents=True)
+    mic.write_bytes(b"\x01")
+    transcricao_path = tmp_path / "transcricao.md"
+    notas_path = tmp_path / "notas.md"
+    transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
+
+    monkeypatch.setattr("notas.load_config", lambda: {})
+    monkeypatch.setattr(
+        "notas.audio_paths",
+        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
+    )
+    monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *args, **kwargs: "## Resumo executivo\n\nResumo.")
+
+    main("evento")
+
+    conteudo = notas_path.read_text(encoding="utf-8")
+    assert "## Participantes\n\n- Felipe Armel (microfone)\n- SPEAKER_01" in conteudo
+    assert conteudo.startswith("# Notas — evento\n\n## Participantes")
+
+
+def test_main_nao_inclui_felipe_quando_microfone_ausente(tmp_path, monkeypatch):
+    evento = tmp_path / "evento"
+    transcricao_path = tmp_path / "transcricao.md"
+    notas_path = tmp_path / "notas.md"
+    transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
+
+    monkeypatch.setattr("notas.load_config", lambda: {})
+    monkeypatch.setattr(
+        "notas.audio_paths",
+        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
+    )
+    monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *args, **kwargs: "## Resumo executivo\n\nResumo.")
+
+    main("evento")
+
+    conteudo = notas_path.read_text(encoding="utf-8")
+    assert "- Felipe Armel" not in conteudo
+    assert "- SPEAKER_01" in conteudo
 
 
 def test_main_rejects_control_characters_in_model_override(monkeypatch):

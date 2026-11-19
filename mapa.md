@@ -27,12 +27,19 @@ A fonte canônica de manutenção é `.opencode/skills/{skill}/SKILL.md` — a g
 
 ---
 
+### `gerar-nota-docx-identificada`
+**Acionada por:** pedidos para gerar uma versão Word/DOCX de uma nota, identificar `SPEAKER_x`, listar participantes ou corrigir responsáveis.
+
+**O que faz:** gera uma cópia DOCX com participantes no início. Usa nomes informados ou confirmados pelo usuário; mantém `SPEAKER_XX` quando o mapeamento não for claro e não altera a nota fonte ao criar o Word.
+
+---
+
 ### `limpar-material`
 **Acionada por:** "limpa o material", "limpa os áudios antigos" — ou pela automação diária (08:00)
 
 **O que faz:**
 1. Roda `05_limpar.py`
-2. Apaga a pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias (padrão: 30)
+2. Apaga a pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias (padrão: 5)
 3. **Mantém** transcrições e notas de cada evento
 4. Reporta quantos arquivos foram apagados e o espaço liberado
 
@@ -82,7 +89,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 ### `04_notas.py` — Geração de notas (LLM)
 - **Entrada:** `99_material/<evento>/transcricoes/<evento>.md`
-- **Saída:** `99_material/<evento>/notas/<evento>.md` (resumo executivo, tópicos, decisões, plano de ação)
+- **Saída:** `99_material/<evento>/notas/<evento>.md` (participantes, resumo executivo, tópicos, decisões, plano de ação)
 - **Tecnologia:** o perfil `llm.active` seleciona entre llama.cpp, LM Studio, Ollama local, Ollama Cloud e OpenRouter; cada perfil define sua própria URL, modelo e autenticação. O padrão é llama.cpp com `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`.
 - **Uso:** `.venv/bin/python scripts/04_notas.py <nome_base> [--modelo <ID>]` (override apenas nesta execução)
 
@@ -110,13 +117,13 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 |---|---|
 | `common.py` | `load_config()` (lê `config.yaml`) e `audio_paths(nome_base)` (caminhos padronizados) |
 | `alinhar.py` | Lógica pura de alinhamento (testável, usada pelo `03_alinhar.py`) |
-| `notas.py` | Lógica de prompt e chamada ao Ollama (testável, usada pelo `04_notas.py`) |
+| `notas.py` | Lógica de prompt, composição da lista de participantes e chamada ao perfil LLM ativo (testável, usada pelo `04_notas.py`) |
 | `limpar.py` | Lógica pura de limpeza (testável, usada pelo `05_limpar.py`) |
 | `pendentes.py` | Lógica de listagem de pendentes (testável, usada pelo `06_pendentes.py`) |
 | `processamento.py` | Manifestos, locks por evento, validação de etapas, logs e worker sequencial dos jobs locais |
 | `test_processamento.py` | Testes de persistência, retomada, lotes, status e submissão do launchd |
 | `test_alinhar.py` | Testes do alinhamento |
-| `test_notas.py` | Testes do prompt de notas |
+| `test_notas.py` | Testes de prompts, lista de participantes e geração de notas |
 | `test_limpar.py` | Testes da limpeza |
 | `test_pendentes.py` | Testes da listagem de pendentes |
 | `test_fundir.py` | Testes da fusão de speakers (inclui regressão do `KeyError` de speaker sem embedding) |

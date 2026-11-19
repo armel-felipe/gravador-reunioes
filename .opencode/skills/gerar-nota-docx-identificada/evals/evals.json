@@ -1,0 +1,23 @@
+{
+  "skill_name": "gerar-nota-docx-identificada",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Gera um DOCX identificado desta nota. Participaram Felipe Armel e Rodrigo; a voz do microfone é minha. Confere os speakers pelo contexto e substitui também os responsáveis do plano de ação.",
+      "expected_output": "Um DOCX derivado da nota com participantes no início, speaker ligado ao microfone identificado como Felipe Armel apenas com evidência correlacionável, rótulos/responsáveis substituídos e Markdown original preservado.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Transforma a nota da reunião de ontem em Word. Não lembro todos os nomes; tenta descobrir pela transcrição e me pergunta só se ficar alguma dúvida.",
+      "expected_output": "A skill localiza nota e transcrição, usa contexto sem inventar identidades, solicita confirmação para speakers ambíguos e só então gera DOCX com participantes e plano de ação atualizado.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Faz o DOCX da nota, mas os arquivos brutos já foram apagados e há dois participantes além de mim. Pode colocar os nomes mais prováveis nos speaker_00 e speaker_01.",
+      "expected_output": "A skill não adivinha: usa contexto, explica que a evidência de microfone não está disponível, pergunta quem corresponde aos speakers incertos e preserva os rótulos não confirmados até obter resposta.",
+      "files": []
+    }
+  ]
+}

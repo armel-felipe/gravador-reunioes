@@ -190,9 +190,19 @@ def chamar_ollama(cfg: dict, prompt: str) -> str:
     else:
         raise RuntimeError(f"tipo de perfil LLM inválido: {tipo!r}")
 
+    if provider == "llm-studio":
+        # Requests aceita (connect, read); o read timeout cobre a espera
+        # pelos cabeçalhos e pelos dados da resposta JSON não-streaming.
+        timeout = (
+            profile.get("connect_timeout_seconds", 30),
+            profile.get("read_timeout_seconds", 900),
+        )
+    else:
+        timeout = 600
+
     tentativas = profile.get("retries", 1)
     for tentativa in range(tentativas):
-        resp = requests.post(url, json=payload, headers=headers, timeout=600)
+        resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
         resp.raise_for_status()
         if tipo == "openai":
             content = resp.json()["choices"][0]["message"].get("content", "").strip()
@@ -295,6 +305,30 @@ def _write_notes_atomic(destination: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def montar_secao_participantes(transcricao: str, microfone_capturado: bool) -> str:
+    speakers = list(dict.fromkeys(re.findall(
+        r"^\*\*\[[^\]]+\]\s+(SPEAKER_\d+):\*\*",
+        transcricao,
+        flags=re.MULTILINE,
+    )))
+    participantes = ["- Felipe Armel (microfone)"] if microfone_capturado else []
+    participantes.extend(f"- {speaker}" for speaker in speakers)
+    if not participantes:
+        participantes.append("- Não foi possível identificar os participantes pela transcrição.")
+    return "## Participantes\n\n" + "\n".join(participantes)
+
+
+def inserir_secao_participantes(notas: str, secao: str) -> str:
+    if re.search(r"^## Participantes\s*$", notas, flags=re.MULTILINE):
+        return notas
+
+    titulo = re.search(r"^# [^\n]+$", notas, flags=re.MULTILINE)
+    if not titulo:
+        return f"{secao}\n\n{notas}"
+
+    return f"{notas[:titulo.end()]}\n\n{secao}{notas[titulo.end():]}"
+
+
 def main(nome_base: str, model_override: str = None):
     cfg = load_config()
     if model_override:
@@ -310,5 +344,11 @@ def main(nome_base: str, model_override: str = None):
     transcricao = paths["transcricao_md"].read_text(encoding="utf-8")
     texto = gerar_notas_map_reduce(cfg, transcricao, checkpoint_dir=paths["transcricao_md"].parent / "_tmp")
     destino = paths["notas_md"]
-    _write_notes_atomic(destino, f"# Notas — {nome_base}\n\n{texto}\n")
+    microfone = paths["evento"] / "audio" / "bruto" / f"{nome_base}_mic.pcm"
+    secao = montar_secao_participantes(
+        transcricao,
+        microfone_capturado=microfone.is_file() and microfone.stat().st_size > 0,
+    )
+    documento = inserir_secao_participantes(f"# Notas — {nome_base}\n\n{texto}\n", secao)
+    _write_notes_atomic(destino, documento)
     print(f"Notas → {destino}")
