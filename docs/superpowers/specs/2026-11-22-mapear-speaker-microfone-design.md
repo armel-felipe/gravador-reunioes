@@ -1,7 +1,7 @@
 # Mapear speaker do microfone — Design
 
 **Data:** 2026-11-22
-**Status:** Rascunho para revisão do usuário
+**Status:** Aprovado pelo usuário
 
 ## Objetivo
 
