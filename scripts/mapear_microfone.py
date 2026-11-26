@@ -20,6 +20,9 @@ from fundir import carregar_modelo_embedding, carregar_token, extrair_embeddings
 
 TAXAS_COMUNS = (16000, 44100, 48000)
 TOLERANCIA_TAXA = 0.02
+# O modelo de embeddings do pyannote (SincNet) só aceita 16 kHz; o WAV misto
+# também é 16 kHz, então o PCM do microfone precisa ser reamostrado na conversão.
+TAXA_EMBEDDING = 16000
 
 
 def _desconhecido(motivo: str) -> dict:
@@ -118,11 +121,13 @@ def _duracao_wav(caminho: Path) -> float:
 
 
 def _converter_pcm(pcm: Path, destino: Path, taxa: int) -> None:
+    """Interpreta o PCM bruto na taxa derivada e grava WAV mono em 16 kHz."""
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-f", "s16le", "-ar", str(taxa), "-ac", "1",
             "-i", str(pcm),
+            "-ar", str(TAXA_EMBEDDING), "-ac", "1",
             "-c:a", "pcm_s16le",
             str(destino),
         ],
@@ -202,9 +207,9 @@ def mapear_evento(nome_base: str, cfg: dict = None) -> dict:
             embeddings_mix,
             embeddings_mic,
             duracao_mic,
-            limiar=float(ajustes.get("limiar", 0.6)),
-            margem=float(ajustes.get("margem", 0.1)),
-            dominancia_minima=float(ajustes.get("dominancia_minima", 0.7)),
+            limiar=float(ajustes["limiar"]),
+            margem=float(ajustes["margem"]),
+            dominancia_minima=float(ajustes["dominancia_minima"]),
         )
     except Exception as erro:
         return _desconhecido(f"erro:{type(erro).__name__}")
