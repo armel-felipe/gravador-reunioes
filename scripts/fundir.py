@@ -93,21 +93,22 @@ def re_rotular(diarizacao: list, fundidos: dict) -> list:
     return [dict(s, speaker=mapa[fundidos[s["speaker"]]]) for s in diarizacao]
 
 
-def fundir_por_embedding(wav_path: str, diarizacao: list, token: str, limiar: float = 0.85) -> list:
-    """Funde speakers com similaridade de voz >= limiar. Retorna a diarização fundida."""
-    if len({s["speaker"] for s in diarizacao}) <= 1:
-        return diarizacao
+MODELO_EMBEDDING = "pyannote/wespeaker-voxceleb-resnet34-LM"
 
-    waveform, sample_rate = torchaudio.load(wav_path)
-    modelo = XVectorSincNet.from_pretrained("pyannote/wespeaker-voxceleb-resnet34-LM", use_auth_token=token)
+
+def carregar_modelo_embedding(token: str):
+    """Carrega o modelo de embeddings de voz usado na fusão e no mapa do microfone."""
+    modelo = XVectorSincNet.from_pretrained(MODELO_EMBEDDING, use_auth_token=token)
     modelo.eval()
+    return modelo
 
-    # Agrupa segmentos por speaker
+
+def extrair_embeddings_por_speaker(waveform, sample_rate: int, diarizacao: list, modelo) -> dict:
+    """Embedding médio normalizado por speaker (até 20 segmentos mais longos, >= 0.5s)."""
     por_speaker = {}
     for s in diarizacao:
         por_speaker.setdefault(s["speaker"], []).append(s)
 
-    # Embedding médio por speaker (até 20 segmentos mais longos, >= 0.5s)
     embeddings = {}
     with torch.no_grad():
         for speaker, segs in por_speaker.items():
@@ -119,16 +120,30 @@ def fundir_por_embedding(wav_path: str, diarizacao: list, token: str, limiar: fl
                 try:
                     inicio = int(s["start"] * sample_rate)
                     fim = int(s["end"] * sample_rate)
-                    trecho = waveform[:, inicio:fim].unsqueeze(0)  # (1, 1, samples)
-                    if trecho.shape[-1] < sample_rate // 2:  # < 0.5s
+                    trecho = waveform[:, inicio:fim].unsqueeze(0)
+                    if trecho.shape[-1] < sample_rate // 2:
                         continue
                     emb = modelo(trecho)
                     embs.append(emb.squeeze(0).cpu().numpy())
                 except Exception:
                     continue
             if embs:
-                embeddings[speaker] = np.mean(embs, axis=0)
-                embeddings[speaker] /= np.linalg.norm(embeddings[speaker])
+                vetor = np.mean(embs, axis=0)
+                embeddings[speaker] = vetor / np.linalg.norm(vetor)
+    return embeddings
+
+
+def fundir_por_embedding(wav_path: str, diarizacao: list, token: str, limiar: float = 0.85) -> list:
+    """Funde speakers com similaridade de voz >= limiar. Retorna a diarização fundida."""
+    if len({s["speaker"] for s in diarizacao}) <= 1:
+        return diarizacao
+
+    waveform, sample_rate = torchaudio.load(wav_path)
+    modelo = carregar_modelo_embedding(token)
+    por_speaker = {}
+    for s in diarizacao:
+        por_speaker.setdefault(s["speaker"], []).append(s)
+    embeddings = extrair_embeddings_por_speaker(waveform, sample_rate, diarizacao, modelo)
 
     if len(embeddings) <= 1:
         return diarizacao

@@ -43,3 +43,27 @@ def test_speaker_sem_embedding_nao_quebra_re_rotular():
     resultado = re_rotular(diarizacao, fundidos)
     assert len(resultado) == 3
     assert resultado[2]["speaker"] in {"SPEAKER_00", "SPEAKER_01", "SPEAKER_02"}
+
+
+def test_extrair_embeddings_por_speaker_normaliza_e_ignora_segmentos_curtos():
+    import torch
+
+    from fundir import extrair_embeddings_por_speaker
+
+    diarizacao = [
+        {"start": 0.0, "end": 1.0, "speaker": "SPEAKER_00"},
+        {"start": 2.0, "end": 3.0, "speaker": "SPEAKER_00"},
+        {"start": 4.0, "end": 4.2, "speaker": "SPEAKER_01"},
+        {"start": 5.0, "end": 6.5, "speaker": "SPEAKER_02"},
+    ]
+
+    class ModeloFalso:
+        def __call__(self, trecho):
+            return torch.tensor([[1.0, float(trecho.shape[-1])]])
+
+    waveform = torch.zeros(1, 16000 * 8)
+    embeddings = extrair_embeddings_por_speaker(waveform, 16000, diarizacao, ModeloFalso())
+
+    assert set(embeddings) == {"SPEAKER_00", "SPEAKER_02"}
+    for vetor in embeddings.values():
+        assert abs(float(np.linalg.norm(vetor)) - 1.0) < 1e-6
