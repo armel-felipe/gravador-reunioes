@@ -15,7 +15,7 @@ A fonte canônica de manutenção é `.opencode/skills/{skill}/SKILL.md` — a g
 **O que faz:**
 1. Localiza o evento em `99_material/<evento>/audio/` (o mais recente, ou o nome que você deu)
 2. Inicia um job local one-shot via `07_processar.py`; a resposta do chat retorna sem esperar o pipeline longo
-3. O worker roda em sequência: `01_transcrever.py` → `02_diarizar.py` → `fundir.py` → `03_alinhar.py` → `04_notas.py`
+3. O worker roda em sequência: `01_transcrever.py` → `02_diarizar.py` → `fundir.py` → `mapear_microfone.py` → `03_alinhar.py` → `04_notas.py`
 4. Persiste status e logs por evento, valida saídas e pode retomar após falha sem repetir etapas concluídas
 5. Para todas as pendentes, cria um snapshot e processa eventos sequencialmente; não instala agenda recorrente
 6. Consulte jobs com `status`; retome com `resume --job-id`, `resume --evento` ou `resume --pendentes`
@@ -77,19 +77,26 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 ### `fundir.py` — Fusão de speakers (embeddings de voz)
 - **Entrada:** `99_material/<evento>/transcricoes/_tmp/<evento>_diarizacao.json`
-- **Saída:** o mesmo JSON com os rótulos remapeados (ex.: 5 "Falantes" → 3)
+- **Saída:** o mesmo JSON com os rótulos remapeados (ex.: 5 "Falantes" → 3) e a auditoria dos fragmentos absorvidos em `transcricoes/_tmp/<evento>_fragmentos.json`
 - **Lógica:** extrai o embedding médio de voz de cada speaker (até 20 segmentos mais longos, pyannote) e funde dois speakers apenas quando a similaridade cosine é ≥ limiar — configurável em `diarizacao.limiar_fusao` do `config.yaml` (default do código: 0,85) — sem heurística de duração/vizinhança. Speakers sem embedding (só falas < 0,5s) ficam com o próprio rótulo, sem quebrar
 - **Uso:** `.venv/bin/python scripts/fundir.py <nome_base>`
 
+### `mapear_microfone.py` — Mapa do speaker do microfone (`mapear`)
+- **Entrada:** `99_material/<evento>/audio/bruto/<evento>_mic.pcm` e o WAV mixado
+- **Saída:** `99_material/<evento>/transcricoes/_tmp/<evento>_mapa_voz.json` com `status` (`matched`/`unknown`), `mix_speaker` e evidências. Sem PCM válido, o status é `unknown` e nenhum vínculo é inventado
+- **Lógica:** diariza o canal do microfone, compara embeddings de voz com cada speaker do mix e só confirma o vínculo quando a similaridade, a margem e a dominância passam dos limiares de `mapeamento_mic` no `config.yaml`
+- **Uso:** `.venv/bin/python scripts/mapear_microfone.py <nome_base>`
+
 ### `03_alinhar.py` — Alinhamento (transcrição × diarização)
-- **Entrada:** os dois JSONs acima
+- **Entrada:** os dois JSONs acima e, quando existir, `transcricoes/_tmp/<evento>_mapa_voz.json`
 - **Saída:** `99_material/<evento>/transcricoes/<evento>.md` (falas diarizadas com timestamps)
-- **Lógica:** cada fala do Whisper recebe o rótulo do segmento de diarização que cobre o intervalo (sobreposição máxima)
+- **Lógica:** cada fala do Whisper recebe o rótulo do segmento de diarização que cobre o intervalo (sobreposição máxima). Com mapa `matched`, o speaker correspondente aparece como `Felipe Armel (SPEAKER_XX)`; nos demais casos, só o rótulo
 - **Uso:** `.venv/bin/python scripts/03_alinhar.py <nome_base>`
 
 ### `04_notas.py` — Geração de notas (LLM)
-- **Entrada:** `99_material/<evento>/transcricoes/<evento>.md`
+- **Entrada:** `99_material/<evento>/transcricoes/<evento>.md` e `transcricoes/_tmp/<evento>_mapa_voz.json`
 - **Saída:** `99_material/<evento>/notas/<evento>.md` (participantes, resumo executivo, tópicos, decisões, plano de ação)
+- **Participantes:** a lista é derivada dos rótulos da transcrição, na ordem da primeira aparição e sem duplicatas. Só entram `SPEAKER_XX` válidos; `Desconhecido` e textos arbitrários são ignorados. Quando o mapa confirma o vínculo, aparece `Felipe Armel (SPEAKER_XX)`. Não existe mais a linha fixa `Felipe Armel (microfone)`
 - **Tecnologia:** o perfil `llm.active` seleciona entre llama.cpp, LM Studio, Ollama local, Ollama Cloud e OpenRouter; cada perfil define sua própria URL, modelo e autenticação. O padrão é llama.cpp com `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`.
 - **Uso:** `.venv/bin/python scripts/04_notas.py <nome_base> [--modelo <ID>]` (override apenas nesta execução)
 
@@ -115,8 +122,9 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 | Arquivo | Função |
 |---|---|
-| `common.py` | `load_config()` (lê `config.yaml`) e `audio_paths(nome_base)` (caminhos padronizados) |
-| `alinhar.py` | Lógica pura de alinhamento (testável, usada pelo `03_alinhar.py`) |
+| `common.py` | `load_config()` (lê `config.yaml`), `audio_paths(nome_base)` (caminhos padronizados) e `ler_mapa_voz(caminho)` (lê o mapa do microfone) |
+| `alinhar.py` | Lógica pura de alinhamento e rótulo de exibição (testável, usada pelo `03_alinhar.py` e pelo `notas.py`) |
+| `mapear_microfone.py` | Lógica pura e execução do mapa do microfone (testável, usada pelo estágio `mapear` do worker) |
 | `notas.py` | Lógica de prompt, composição da lista de participantes e chamada ao perfil LLM ativo (testável, usada pelo `04_notas.py`) |
 | `limpar.py` | Lógica pura de limpeza (testável, usada pelo `05_limpar.py`) |
 | `pendentes.py` | Lógica de listagem de pendentes (testável, usada pelo `06_pendentes.py`) |
@@ -127,6 +135,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | `test_limpar.py` | Testes da limpeza |
 | `test_pendentes.py` | Testes da listagem de pendentes |
 | `test_fundir.py` | Testes da fusão de speakers (inclui regressão do `KeyError` de speaker sem embedding) |
+| `test_mapear_microfone.py` | Testes do mapa do microfone (decisão por similaridade, taxa do PCM e casos sem microfone) |
 | `requirements.txt` | Dependências do pipeline (faster-whisper, pyannote, huggingface_hub, numpy, pyyaml, pytest) |
 
 ---
@@ -192,8 +201,9 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
     │
     ├─ 01_transcrever.py  → transcricao.json (timestamps)
     ├─ 02_diarizar.py     → diarizacao.json (Falante 1, 2...)
-    ├─ fundir.py          → funde speakers por similaridade de voz
-    ├─ 03_alinhar.py      → <evento>/transcricoes/<evento>.md (diarizado)
+    ├─ fundir.py          → funde speakers por similaridade de voz (+ fragmentos.json)
+    ├─ mapear_microfone.py → mapa_voz.json (speaker do microfone ou unknown)
+    ├─ 03_alinhar.py      → <evento>/transcricoes/<evento>.md (diarizado e mapeado)
     └─ 04_notas.py        → <evento>/notas/<evento>.md (resumo + plano de ação)
     │
     ▼

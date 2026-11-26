@@ -57,6 +57,46 @@ def test_montar_secao_participantes_sem_speakers_nao_inventa_pessoa():
     )
 
 
+def test_montar_secao_participantes_ignora_desconhecido():
+    transcricao = (
+        "**[00:00:00] Desconhecido:** fala sem diarização\n"
+        "**[00:00:01] SPEAKER_01:** fala"
+    )
+
+    secao = notas.montar_secao_participantes(transcricao)
+
+    assert "Desconhecido" not in secao
+    assert "- SPEAKER_01" in secao
+
+
+def test_montar_secao_participantes_normaliza_rotulo_ja_mapeado():
+    transcricao = (
+        "**[00:00:00] Felipe Armel (SPEAKER_00):** fala\n"
+        "**[00:00:01] SPEAKER_00:** fala com rótulo cru"
+    )
+    mapa = {"status": "matched", "mix_speaker": "SPEAKER_00"}
+
+    secao = notas.montar_secao_participantes(transcricao, mapa)
+
+    assert secao.count("Felipe Armel") == 1
+    assert [
+        linha for linha in secao.splitlines()
+        if linha.startswith("- Felipe Armel (SPEAKER_00)")
+    ] == ["- Felipe Armel (SPEAKER_00)"]
+
+
+def test_montar_secao_participantes_so_desconhecido_usa_fallback():
+    secao = notas.montar_secao_participantes(
+        "**[00:00:00] Desconhecido:** fala\n"
+        "**[00:00:01] Desconhecido:** outra fala"
+    )
+
+    assert secao == (
+        "## Participantes\n\n"
+        "- Não foi possível identificar os participantes pela transcrição."
+    )
+
+
 def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
     notas_md = "# Notas — evento\n\n## Resumo executivo\n\nResumo.\n"
     secao = "## Participantes\n\n- Felipe Armel (microfone)"

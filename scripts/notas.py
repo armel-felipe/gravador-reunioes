@@ -403,6 +403,20 @@ def _write_notes_atomic(destination: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _speaker_bruto(rotulo: str):
+    """Devolve o ``SPEAKER_XX`` de um rótulo válido, ou ``None``.
+
+    Aceita o rótulo cru e o já mapeado; ignora ``Desconhecido`` e qualquer
+    outro texto para não transformar falha de diarização em participante.
+    """
+    if re.fullmatch(r"SPEAKER_\d+", rotulo):
+        return rotulo
+    mapeado = re.fullmatch(r"Felipe Armel \((SPEAKER_\d+)\)", rotulo)
+    if mapeado:
+        return mapeado.group(1)
+    return None
+
+
 def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
     """Lista participantes a partir da transcrição já mapeada, sem linha fixa.
 
@@ -412,14 +426,24 @@ def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
     from alinhar import rotulo_exibicao
 
     rotulos = []
+    vistos = set()
     for speaker in re.findall(
         r"^\*\*\[[^\]]+\]\s+(.+?):\*\*",
         transcricao,
         flags=re.MULTILINE,
     ):
-        rotulo = rotulo_exibicao(speaker.strip(), mapa_voz)
-        if rotulo not in rotulos:
-            rotulos.append(rotulo)
+        original = speaker.strip()
+        bruto = _speaker_bruto(original)
+        if bruto is None or bruto in vistos:
+            continue
+        vistos.add(bruto)
+        # Sem mapa não há como rederivar o nome; preserva o rótulo já mapeado
+        # que a própria transcrição traz, em vez de rebaixá-lo para SPEAKER_XX.
+        if mapa_voz is None and bruto != original:
+            rotulo = original
+        else:
+            rotulo = rotulo_exibicao(bruto, mapa_voz)
+        rotulos.append(rotulo)
     participantes = [f"- {rotulo}" for rotulo in rotulos]
     if not participantes:
         participantes.append("- Não foi possível identificar os participantes pela transcrição.")
