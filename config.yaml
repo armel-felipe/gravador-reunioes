@@ -46,7 +46,7 @@ llm:
       # O ID precisa ser o mesmo retornado por <base_url>/models.
       type: "openai"
       base_url: "http://100.87.71.48:1234/v1"
-      model: "qwen3.8-27b-splash"
+      model: "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex"
       connect_timeout_seconds: 30
       read_timeout_seconds: 900
 

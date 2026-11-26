@@ -28,6 +28,14 @@ REGRAS_QUALIDADE = """Regras de qualidade:
 - Não corrija, complete ou substitua nomes próprios, siglas, termos técnicos ou conceitos que pareçam erro do reconhecimento de voz. Preserve a forma transcrita e, se a incerteza for relevante, marque [termo incerto na transcrição].
 - "Conciso" significa eliminar redundância e repetição, não omitir detalhe relevante."""
 
+PLANO_DE_ACAO = """tabela Markdown com exatamente três colunas, precedida de uma linha em branco:
+
+| Ação | Responsável | Prazo |
+|---|---|---|
+| Ação confirmada | Quem executa | Prazo citado ou — |
+
+Regras da tabela: comece a tabela em uma linha própria, separada do título por uma linha em branco; toda linha tem exatamente três colunas; use "—" quando a informação não foi citada; não substitua a tabela por lista."""
+
 PROMPT = """Você é um assistente que transforma transcrições de reuniões em notas estruturadas em português.
 
 Transcrição:
@@ -39,7 +47,7 @@ Gere:
 1. **Resumo executivo** (máx. 250 palavras)
 2. **Tópicos principais** (lista)
 3. **Decisões tomadas** (lista; se não houver, diga "Nenhuma decisão explícita")
-4. **Plano de ação** (tabela: Ação | Responsável | Prazo — use "—" quando não citado)
+4. **Plano de ação** — {plano}
 
 Formato: Markdown limpo, sem introdução nem conclusão."""
 
@@ -54,7 +62,7 @@ Gere:
 1. **Resumo do trecho** (máx. 200 palavras)
 2. **Tópicos principais** (lista)
 3. **Decisões tomadas** (lista; se não houver, diga "Nenhuma decisão explícita")
-4. **Plano de ação** (tabela: Ação | Responsável | Prazo — use "—" quando não citado)
+4. **Plano de ação** — {plano}
 
 Formato: Markdown limpo, sem introdução nem conclusão."""
 
@@ -69,7 +77,7 @@ Consolide em:
 1. **Resumo executivo** (máx. 350 palavras) — visão geral da reunião inteira
 2. **Tópicos principais** (lista consolidada, sem duplicatas)
 3. **Decisões tomadas** (lista consolidada; se não houver, diga "Nenhuma decisão explícita")
-4. **Plano de ação** (tabela: Ação | Responsável | Prazo — use "—" quando não citado)
+4. **Plano de ação** — {plano}
 
 Regras:
 - Cruze referências entre os trechos: se um tópico aparece em vários, consolide em um só.
@@ -78,7 +86,11 @@ Regras:
 
 
 def montar_prompt(transcricao: str) -> str:
-    return PROMPT.replace("{transcricao}", transcricao).replace("{regras}", REGRAS_QUALIDADE)
+    return (
+        PROMPT.replace("{transcricao}", transcricao)
+        .replace("{regras}", REGRAS_QUALIDADE)
+        .replace("{plano}", PLANO_DE_ACAO)
+    )
 
 
 def montar_prompt_map(trecho: str, indice: int, total: int) -> str:
@@ -87,11 +99,16 @@ def montar_prompt_map(trecho: str, indice: int, total: int) -> str:
         .replace("{indice}", str(indice))
         .replace("{total}", str(total))
         .replace("{regras}", REGRAS_QUALIDADE)
+        .replace("{plano}", PLANO_DE_ACAO)
     )
 
 
 def montar_prompt_reduce(resumos: str) -> str:
-    return PROMPT_REDUCE.replace("{resumos}", resumos).replace("{regras}", REGRAS_QUALIDADE)
+    return (
+        PROMPT_REDUCE.replace("{resumos}", resumos)
+        .replace("{regras}", REGRAS_QUALIDADE)
+        .replace("{plano}", PLANO_DE_ACAO)
+    )
 
 
 def dividir_em_blocos(transcricao: str, bloco_min: int = BLOCO_MINUTOS, overlap_min: int = OVERLAP_MINUTOS) -> list:
@@ -290,6 +307,87 @@ def gerar_notas_map_reduce(cfg: dict, transcricao: str, checkpoint_dir: Path = N
     return _chamar_reduce_com_checkpoint(cfg, parciais, checkpoint)
 
 
+def _eh_linha_tabela(linha: str) -> bool:
+    texto = linha.strip()
+    return texto.startswith("|") and texto.count("|") >= 2
+
+
+def _dividir_celulas(linha: str) -> list:
+    texto = linha.strip()
+    if texto.startswith("|"):
+        texto = texto[1:]
+    if texto.endswith("|"):
+        texto = texto[:-1]
+    return [celula.strip() for celula in texto.split("|")]
+
+
+def _eh_separador(linha: str) -> bool:
+    if not _eh_linha_tabela(linha):
+        return False
+    celulas = _dividir_celulas(linha)
+    return bool(celulas) and all(re.fullmatch(r":?-{3,}:?", celula) for celula in celulas)
+
+
+def _montar_separador(colunas: int) -> str:
+    return "|" + "|".join("---" for _ in range(colunas)) + "|"
+
+
+def _ajustar_celulas(celulas: list, colunas: int) -> list:
+    if len(celulas) > colunas:
+        return celulas[:colunas - 1] + [" / ".join(celulas[colunas - 1:])]
+    return celulas + ["—"] * (colunas - len(celulas))
+
+
+def _formatar_linha(celulas: list) -> str:
+    return "| " + " | ".join(celulas) + " |"
+
+
+def _normalizar_bloco_tabela(bloco: list) -> list:
+    colunas = len(_dividir_celulas(bloco[0]))
+    linhas = [_formatar_linha(_ajustar_celulas(_dividir_celulas(bloco[0]), colunas))]
+    if len(bloco) < 2 or not _eh_separador(bloco[1]):
+        linhas.append(_montar_separador(colunas))
+        corpo = bloco[1:]
+    else:
+        separador = bloco[1]
+        if len(_dividir_celulas(separador)) != colunas:
+            separador = _montar_separador(colunas)
+        linhas.append(separador)
+        corpo = bloco[2:]
+    for linha in corpo:
+        linhas.append(_formatar_linha(_ajustar_celulas(_dividir_celulas(linha), colunas)))
+    return linhas
+
+
+def normalizar_tabelas_markdown(texto: str) -> str:
+    """Garante que blocos de tabela Markdown sejam renderizáveis."""
+    linhas = texto.splitlines()
+    saida = []
+    indice = 0
+    dentro_de_codigo = False
+    while indice < len(linhas):
+        if linhas[indice].strip().startswith(("```", "~~~")):
+            dentro_de_codigo = not dentro_de_codigo
+            saida.append(linhas[indice])
+            indice += 1
+            continue
+        if dentro_de_codigo or not _eh_linha_tabela(linhas[indice]):
+            saida.append(linhas[indice])
+            indice += 1
+            continue
+        bloco = []
+        while indice < len(linhas) and _eh_linha_tabela(linhas[indice]):
+            bloco.append(linhas[indice])
+            indice += 1
+        if saida and saida[-1].strip():
+            saida.append("")
+        saida.extend(_normalizar_bloco_tabela(bloco))
+    resultado = "\n".join(saida)
+    if texto.endswith("\n"):
+        resultado += "\n"
+    return resultado
+
+
 def _write_notes_atomic(destination: Path, text: str) -> None:
     if not text.strip():
         raise ValueError("notas vazias não podem marcar o evento como processado")
@@ -350,5 +448,5 @@ def main(nome_base: str, model_override: str = None):
         microfone_capturado=microfone.is_file() and microfone.stat().st_size > 0,
     )
     documento = inserir_secao_participantes(f"# Notas — {nome_base}\n\n{texto}\n", secao)
-    _write_notes_atomic(destino, documento)
+    _write_notes_atomic(destino, normalizar_tabelas_markdown(documento))
     print(f"Notas → {destino}")

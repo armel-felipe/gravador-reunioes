@@ -12,6 +12,16 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-012 — Tabelas do plano de ação sempre renderizáveis
+- **Prioridade:** 🔴 Alta
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-11-25
+- **Concluída em:** 2026-11-25
+- **Motivo:** Em 18 das 26 notas geradas, a tabela do plano de ação não renderizava: o modelo escrevia a tabela colada na linha `4. **Plano de ação**`, e o Markdown resultante exibia os pipes como texto dentro do item de lista.
+- **Causa raiz:** (1) o prompt pedia a tabela dentro do item numerado, sem exigir linha em branco nem estrutura; (2) o pipeline gravava a saída do LLM sem qualquer normalização, então a validade da tabela dependia do modelo.
+- **Implementação:** `notas.normalizar_tabelas_markdown()` aplicada ao documento final em `main()`: separa a tabela do texto anterior com linha em branco, insere separador ausente, corrige separador com contagem de colunas errada, alinha linhas com colunas divergentes (preenche com `—`, funde excedente na última célula) e ignora blocos de código. `PLANO_DE_ACAO` nos três prompts (simples, map e reduce) passa a trazer o exemplo da tabela e as regras de formatação.
+- **Validação:** 7 testes novos de normalização/prompt; 75 testes Python e 12 Node passando; ao aplicar a normalização em memória às 26 notas existentes, todas passam a renderizar tabela no parser CommonMark+GFM e o resultado é idempotente (as notas antigas só mudam se forem reprocessadas).
+
 ### R-011 — Processamento desacoplado sob demanda
 - **Prioridade:** 🔴 Alta
 - **Status:** ✅ Concluída

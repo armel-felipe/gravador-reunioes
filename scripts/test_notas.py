@@ -410,6 +410,124 @@ def test_write_notes_atomic_replaces_complete_text(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def test_normalizar_tabelas_separa_tabela_colada_do_texto_anterior():
+    notas_md = (
+        "4. **Plano de ação**\n"
+        "| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | Felipe | — |\n"
+    )
+
+    resultado = notas.normalizar_tabelas_markdown(notas_md)
+
+    assert resultado == (
+        "4. **Plano de ação**\n"
+        "\n"
+        "| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | Felipe | — |\n"
+    )
+
+
+def test_normalizar_tabelas_insere_separador_quando_modelo_omite():
+    notas_md = (
+        "\n| Ação | Responsável | Prazo |\n"
+        "| Enviar ata | Felipe | — |\n"
+    )
+
+    resultado = notas.normalizar_tabelas_markdown(notas_md)
+
+    assert resultado == (
+        "\n| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | Felipe | — |\n"
+    )
+
+
+def test_normalizar_tabelas_alinha_linhas_com_colunas_divergentes():
+    notas_md = (
+        "\n| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | Felipe |\n"
+        "| Revisar | Ana | amanhã | sobrando |\n"
+    )
+
+    resultado = notas.normalizar_tabelas_markdown(notas_md)
+
+    assert resultado == (
+        "\n| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | Felipe | — |\n"
+        "| Revisar | Ana | amanhã / sobrando |\n"
+    )
+
+
+def test_prompts_exigem_tabela_de_plano_de_acao_com_linha_em_branco():
+    exemplo = (
+        "| Ação | Responsável | Prazo |\n"
+        "|---|---|---|\n"
+        "| Ação confirmada | Quem executa | Prazo citado ou — |"
+    )
+
+    for prompt in (
+        montar_prompt("transcrição"),
+        montar_prompt_map("trecho", 1, 2),
+        montar_prompt_reduce("resumo"),
+    ):
+        assert exemplo in prompt
+        assert "linha em branco" in prompt.lower()
+        assert "exatamente três colunas" in prompt.lower()
+
+
+def test_normalizar_tabelas_corrige_separador_com_colunas_erradas():
+    notas_md = (
+        "\n| Ação | Prazo |\n"
+        "|---|---|---|\n"
+        "| Enviar ata | — |\n"
+    )
+
+    resultado = notas.normalizar_tabelas_markdown(notas_md)
+
+    assert resultado == (
+        "\n| Ação | Prazo |\n"
+        "|---|---|\n"
+        "| Enviar ata | — |\n"
+    )
+
+
+def test_normalizar_tabelas_ignora_conteudo_dentro_de_bloco_de_codigo():
+    texto = "```\n| a | b |\n|---|---|\n```\n"
+
+    assert notas.normalizar_tabelas_markdown(texto) == texto
+
+
+def test_main_grava_tabela_renderizavel_mesmo_colada_no_texto(tmp_path, monkeypatch):
+    evento = tmp_path / "evento"
+    transcricao_path = tmp_path / "transcricao.md"
+    notas_path = tmp_path / "notas.md"
+    transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
+
+    monkeypatch.setattr("notas.load_config", lambda: {})
+    monkeypatch.setattr(
+        "notas.audio_paths",
+        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
+    )
+    monkeypatch.setattr(
+        "notas.gerar_notas_map_reduce",
+        lambda *args, **kwargs: (
+            "4. **Plano de ação**\n"
+            "| Ação | Responsável | Prazo |\n"
+            "|---|---|---|\n"
+            "| Enviar ata | Felipe | — |"
+        ),
+    )
+
+    main("evento")
+
+    conteudo = notas_path.read_text(encoding="utf-8")
+    assert "4. **Plano de ação**\n\n| Ação | Responsável | Prazo |" in conteudo
+
+
 def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch):
     config_path = Path(__file__).resolve().parent.parent / "config.yaml"
     original_config = config_path.read_bytes()
