@@ -9,7 +9,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
-from common import load_config, audio_paths
+from common import load_config, audio_paths, ler_mapa_voz
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env", override=False)
@@ -403,14 +403,24 @@ def _write_notes_atomic(destination: Path, text: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def montar_secao_participantes(transcricao: str, microfone_capturado: bool) -> str:
-    speakers = list(dict.fromkeys(re.findall(
-        r"^\*\*\[[^\]]+\]\s+(SPEAKER_\d+):\*\*",
+def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
+    """Lista participantes a partir da transcrição já mapeada, sem linha fixa.
+
+    O nome de Felipe vem do mapa do microfone; a existência do PCM não é
+    evidência suficiente, então nenhuma identidade é inferida aqui.
+    """
+    from alinhar import rotulo_exibicao
+
+    rotulos = []
+    for speaker in re.findall(
+        r"^\*\*\[[^\]]+\]\s+(.+?):\*\*",
         transcricao,
         flags=re.MULTILINE,
-    )))
-    participantes = ["- Felipe Armel (microfone)"] if microfone_capturado else []
-    participantes.extend(f"- {speaker}" for speaker in speakers)
+    ):
+        rotulo = rotulo_exibicao(speaker.strip(), mapa_voz)
+        if rotulo not in rotulos:
+            rotulos.append(rotulo)
+    participantes = [f"- {rotulo}" for rotulo in rotulos]
     if not participantes:
         participantes.append("- Não foi possível identificar os participantes pela transcrição.")
     return "## Participantes\n\n" + "\n".join(participantes)
@@ -442,11 +452,8 @@ def main(nome_base: str, model_override: str = None):
     transcricao = paths["transcricao_md"].read_text(encoding="utf-8")
     texto = gerar_notas_map_reduce(cfg, transcricao, checkpoint_dir=paths["transcricao_md"].parent / "_tmp")
     destino = paths["notas_md"]
-    microfone = paths["evento"] / "audio" / "bruto" / f"{nome_base}_mic.pcm"
-    secao = montar_secao_participantes(
-        transcricao,
-        microfone_capturado=microfone.is_file() and microfone.stat().st_size > 0,
-    )
+    mapa_voz = ler_mapa_voz(paths["mapa_voz_json"])
+    secao = montar_secao_participantes(transcricao, mapa_voz)
     documento = inserir_secao_participantes(f"# Notas — {nome_base}\n\n{texto}\n", secao)
     _write_notes_atomic(destino, normalizar_tabelas_markdown(documento))
     print(f"Notas → {destino}")

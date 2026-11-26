@@ -15,3 +15,10 @@ def alinhar_falas(transcricao: list, diarizacao: list) -> list:
                 speaker = seg["speaker"]
         falas.append({**fala, "speaker": speaker})
     return falas
+
+
+def rotulo_exibicao(speaker: str, mapa: dict = None) -> str:
+    """Mostra `Felipe Armel (SPEAKER_XX)` somente quando o mapa confirma o vínculo."""
+    if mapa and mapa.get("status") == "matched" and mapa.get("mix_speaker") == speaker:
+        return f"Felipe Armel ({speaker})"
+    return speaker

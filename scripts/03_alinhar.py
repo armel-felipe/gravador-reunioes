@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from alinhar import alinhar_falas
-from common import audio_paths
+from alinhar import alinhar_falas, rotulo_exibicao
+from common import audio_paths, ler_mapa_voz
 
 
 def main(nome_base: str):
@@ -19,11 +19,13 @@ def main(nome_base: str):
         diarizacao_path = paths["diarizacao_json"]
     with open(diarizacao_path, encoding="utf-8") as f:
         diarizacao = json.load(f)
+    mapa = ler_mapa_voz(paths["mapa_voz_json"])
     falas = alinhar_falas(transcricao, diarizacao)
     linhas = []
     for f in falas:
         t = f"{int(f['start']//3600):02d}:{int(f['start']%3600//60):02d}:{int(f['start']%60):02d}"
-        linhas.append(f"**[{t}] {f['speaker']}:** {f['text']}")
+        rotulo = rotulo_exibicao(f["speaker"], mapa)
+        linhas.append(f"**[{t}] {rotulo}:** {f['text']}")
     paths["transcricao_md"].parent.mkdir(parents=True, exist_ok=True)
     with open(paths["transcricao_md"], "w", encoding="utf-8") as f:
         f.write(f"# Transcrição — {nome_base}\n\n" + "\n\n".join(linhas) + "\n")

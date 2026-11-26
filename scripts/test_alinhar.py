@@ -25,3 +25,14 @@ def test_alinhar_falas_sem_sobreposicao():
     diarizacao = [{"start": 0.0, "end": 5.0, "speaker": "Falante 1"}]
     falas = alinhar_falas(transcricao, diarizacao)
     assert falas[0]["speaker"] == "Desconhecido"
+
+
+def test_rotulo_exibicao_usa_nome_apenas_quando_mapa_confirma():
+    from alinhar import rotulo_exibicao
+
+    mapa = {"status": "matched", "mix_speaker": "SPEAKER_00"}
+
+    assert rotulo_exibicao("SPEAKER_00", mapa) == "Felipe Armel (SPEAKER_00)"
+    assert rotulo_exibicao("SPEAKER_01", mapa) == "SPEAKER_01"
+    assert rotulo_exibicao("SPEAKER_00", {"status": "unknown"}) == "SPEAKER_00"
+    assert rotulo_exibicao("SPEAKER_00", None) == "SPEAKER_00"

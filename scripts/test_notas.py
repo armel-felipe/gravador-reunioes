@@ -18,31 +18,43 @@ from notas import (
     montar_prompt_reduce,
 )
 
-def test_montar_secao_participantes_lista_speakers_e_microfone():
+def test_montar_secao_participantes_usa_transcricao_mapeada_sem_duplicar():
     transcricao = (
-        "**[00:00:00] SPEAKER_00:** fala\n"
+        "**[00:00:00] Felipe Armel (SPEAKER_00):** fala\n"
         "**[00:00:01] SPEAKER_01:** fala\n"
-        "**[00:00:02] SPEAKER_00:** fala repetida"
+        "**[00:00:02] Felipe Armel (SPEAKER_00):** fala repetida"
     )
 
-    secao = notas.montar_secao_participantes(transcricao, microfone_capturado=True)
+    secao = notas.montar_secao_participantes(transcricao)
 
     assert secao == (
         "## Participantes\n\n"
-        "- Felipe Armel (microfone)\n"
-        "- SPEAKER_00\n"
+        "- Felipe Armel (SPEAKER_00)\n"
         "- SPEAKER_01"
     )
+    assert "(microfone)" not in secao
 
 
-def test_montar_secao_participantes_sem_microfone_nao_inclui_felipe():
-    secao = notas.montar_secao_participantes(
-        "**[00:00:00] SPEAKER_02:** fala",
-        microfone_capturado=False,
+def test_montar_secao_participantes_aplica_mapa_em_transcricao_antiga():
+    transcricao = (
+        "**[00:00:00] SPEAKER_00:** fala\n"
+        "**[00:00:01] SPEAKER_01:** fala"
     )
+    mapa = {"status": "matched", "mix_speaker": "SPEAKER_00"}
 
-    assert "Felipe Armel" not in secao
-    assert "- SPEAKER_02" in secao
+    secao = notas.montar_secao_participantes(transcricao, mapa)
+
+    assert "- Felipe Armel (SPEAKER_00)" in secao
+    assert secao.count("Felipe Armel") == 1
+
+
+def test_montar_secao_participantes_sem_speakers_nao_inventa_pessoa():
+    secao = notas.montar_secao_participantes("texto sem rótulos")
+
+    assert secao == (
+        "## Participantes\n\n"
+        "- Não foi possível identificar os participantes pela transcrição."
+    )
 
 
 def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
@@ -505,12 +517,18 @@ def test_main_grava_tabela_renderizavel_mesmo_colada_no_texto(tmp_path, monkeypa
     evento = tmp_path / "evento"
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
+    mapa_path = tmp_path / "mapa.json"
     transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
 
     monkeypatch.setattr("notas.load_config", lambda: {})
     monkeypatch.setattr(
         "notas.audio_paths",
-        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
+        lambda _: {
+            "evento": evento,
+            "transcricao_md": transcricao_path,
+            "notas_md": notas_path,
+            "mapa_voz_json": mapa_path,
+        },
     )
     monkeypatch.setattr(
         "notas.gerar_notas_map_reduce",
@@ -533,6 +551,7 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
     original_config = config_path.read_bytes()
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
+    mapa_path = tmp_path / "mapa.json"
     transcricao_path.write_text("transcrição de teste", encoding="utf-8")
     cfg = {
         "llm": {
@@ -543,7 +562,12 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
     monkeypatch.setattr("notas.load_config", lambda: cfg)
     monkeypatch.setattr(
         "notas.audio_paths",
-        lambda _: {"evento": tmp_path, "transcricao_md": transcricao_path, "notas_md": notas_path},
+        lambda _: {
+            "evento": tmp_path,
+            "transcricao_md": transcricao_path,
+            "notas_md": notas_path,
+            "mapa_voz_json": mapa_path,
+        },
     )
     modelos_usados = []
     monkeypatch.setattr(
@@ -563,47 +587,36 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
     )
 
 
-def test_main_inclui_felipe_quando_microfone_capturado(tmp_path, monkeypatch):
+def test_main_monta_participantes_a_partir_da_transcricao(tmp_path, monkeypatch):
     evento = tmp_path / "evento"
-    mic = evento / "audio" / "bruto" / "evento_mic.pcm"
-    mic.parent.mkdir(parents=True)
-    mic.write_bytes(b"\x01")
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
-    transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
+    mapa_path = tmp_path / "mapa.json"
+    transcricao_path.write_text(
+        "**[00:00:00] Felipe Armel (SPEAKER_00):** fala\n"
+        "**[00:00:05] SPEAKER_01:** fala\n",
+        encoding="utf-8",
+    )
+    mapa_path.write_text('{"status": "matched", "mix_speaker": "SPEAKER_00"}', encoding="utf-8")
 
     monkeypatch.setattr("notas.load_config", lambda: {})
     monkeypatch.setattr(
         "notas.audio_paths",
-        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
+        lambda _: {
+            "evento": evento,
+            "transcricao_md": transcricao_path,
+            "notas_md": notas_path,
+            "mapa_voz_json": mapa_path,
+        },
     )
-    monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *args, **kwargs: "## Resumo executivo\n\nResumo.")
+    monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *a, **k: "## Resumo executivo\n\nResumo.")
 
     main("evento")
 
     conteudo = notas_path.read_text(encoding="utf-8")
-    assert "## Participantes\n\n- Felipe Armel (microfone)\n- SPEAKER_01" in conteudo
     assert conteudo.startswith("# Notas — evento\n\n## Participantes")
-
-
-def test_main_nao_inclui_felipe_quando_microfone_ausente(tmp_path, monkeypatch):
-    evento = tmp_path / "evento"
-    transcricao_path = tmp_path / "transcricao.md"
-    notas_path = tmp_path / "notas.md"
-    transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
-
-    monkeypatch.setattr("notas.load_config", lambda: {})
-    monkeypatch.setattr(
-        "notas.audio_paths",
-        lambda _: {"evento": evento, "transcricao_md": transcricao_path, "notas_md": notas_path},
-    )
-    monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *args, **kwargs: "## Resumo executivo\n\nResumo.")
-
-    main("evento")
-
-    conteudo = notas_path.read_text(encoding="utf-8")
-    assert "- Felipe Armel" not in conteudo
-    assert "- SPEAKER_01" in conteudo
+    assert "- Felipe Armel (SPEAKER_00)\n- SPEAKER_01" in conteudo
+    assert "(microfone)" not in conteudo
 
 
 def test_main_rejects_control_characters_in_model_override(monkeypatch):
