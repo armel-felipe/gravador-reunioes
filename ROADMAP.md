@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-013 — Speaker do microfone e absorção de fragmentos
+- **Prioridade:** 🔴 Alta
+- **Status:** 🔨 Em andamento (código concluído; notas do evento de 24/11 pendentes)
+- **Criada em:** 2026-11-25
+- **Concluída em:** —
+- **Motivo:** A nota listava 6 participantes para 3 pessoas: a diarização rodava só no WAV misturado e clusters curtos viravam speakers novos.
+- **Implementação:** etapa `mapear` (diarização do PCM do microfone em 16 kHz + embeddings + limiar/margem), absorção de fragmentos <60 s no speaker mais similar, participantes derivados da transcrição mapeada sem `(microfone)` e invalidação de `alinhar`/`notas` quando o mapa muda.
+- **Validação:** suítes Python e Node verdes; evento de 24/11 com 3 rótulos e mapa `matched` (similaridade 0,992, margem 0,685, dominância 0,965); notas a regerar quando o endpoint do LLM voltar.
+
 ### R-012 — Tabelas do plano de ação sempre renderizáveis
 - **Prioridade:** 🔴 Alta
 - **Status:** ✅ Concluída

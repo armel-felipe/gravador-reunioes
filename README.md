@@ -11,7 +11,7 @@ Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Z
 - 🎙️ **Gravação no navegador** — captura o áudio da aba (participantes, vídeo) + seu microfone, mixados em um único arquivo
 - 📝 **Transcrição** — Whisper (faster-whisper, local) com timestamps
 - 👥 **Diarização de vozes** — pyannote separa os falantes automaticamente ("Falante 1", "Falante 2"...)
-- 📋 **Notas automáticas** — resumo executivo, tópicos, decisões e plano de ação gerados pelo perfil LLM selecionado; inclui lista padrão de participantes (Felipe Armel quando há captura de microfone e rótulos `SPEAKER_XX` para vozes não identificadas)
+- 📋 **Notas automáticas** — resumo executivo, tópicos, decisões e plano de ação gerados pelo perfil LLM selecionado; inclui lista de participantes derivada da transcrição, com Felipe Armel associado ao rótulo identificado no canal do microfone e `SPEAKER_XX` para vozes não identificadas
 - 🗂️ **Material organizado** — áudios, transcrições e notas separados do código, em `99_material/` (ordena no fim do Finder)
 - 🧹 **Limpeza automática** — áudios com mais de 5 dias são apagados por padrão (mantendo transcrições e notas; ajuste em `config.yaml`)
 - 🔒 **Processamento local por padrão** — provedores cloud (Ollama Cloud e OpenRouter) são opcionais e exigem suas credenciais
@@ -144,7 +144,7 @@ O agente inicia um job local independente do tempo limite da resposta do chat. O
 - `99_material/<evento>/transcricoes/<nome>.md` — falas diarizadas com timestamps
 - `99_material/<evento>/notas/<nome>.md` — resumo executivo, tópicos, decisões, plano de ação
 
-As notas começam com uma lista de participantes. Quando o áudio bruto confirma a captura do microfone, Felipe Armel é listado automaticamente; os demais falantes permanecem como `SPEAKER_XX` até serem identificados. Se você pedir uma versão Word ou a identificação dos participantes, os nomes informados podem ser incluídos sem adivinhar a correspondência dos rótulos.
+As notas começam com uma lista de participantes derivada da transcrição. O canal do microfone é diarizado separadamente e, quando a correspondência com um `SPEAKER_XX` do áudio misturado é segura, ele aparece como `Felipe Armel (SPEAKER_XX)`; sem evidência suficiente, a lista mantém apenas os rótulos e nenhum nome é inferido. Se você pedir uma versão Word ou a identificação dos participantes, os nomes informados podem ser incluídos sem adivinhar a correspondência dos rótulos.
 
 O processamento é iniciado somente quando você pede, para uma gravação ou para o snapshot atual de todas as pendentes. Em lote, os eventos são processados um por vez. Não há agendamento recorrente.
 
