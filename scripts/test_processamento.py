@@ -23,6 +23,7 @@ from processamento import (
     stage_output_path,
     save_job,
     validate_event_name,
+    validate_stage_output,
 )
 import importlib.util
 
@@ -110,6 +111,7 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
         "01_transcrever.py": "transcrever",
         "02_diarizar.py": "diarizar",
         "fundir.py": "fundir",
+        "mapear_microfone.py": "mapear",
         "03_alinhar.py": "alinhar",
         "04_notas.py": "notas",
     }
@@ -119,7 +121,9 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
         calls.append(stage)
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
-        if output.suffix == ".json":
+        if stage == "mapear":
+            output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif output.suffix == ".json":
             output.write_text('[{"text":"fala"}]', encoding="utf-8")
         else:
             output.write_text("# resultado\n", encoding="utf-8")
@@ -127,11 +131,11 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
 
     result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
 
-    assert calls == ["transcrever", "diarizar", "fundir", "alinhar", "notas"]
+    assert calls == ["transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas"]
     assert result["status"] == "completed"
     state = result["events_state"][event]
     assert state["status"] == "completed"
-    assert state["completed_stages"] == ["transcrever", "diarizar", "fundir", "alinhar", "notas"]
+    assert state["completed_stages"] == ["transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas"]
 
 
 def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
@@ -142,6 +146,8 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text('[{"segment":1}]', encoding="utf-8")
+    mapa = stage_output_path(tmp_path, event, "mapear")
+    mapa.write_text('{"status": "unknown"}', encoding="utf-8")
     calls = []
     script_stage = {"03_alinhar.py": "alinhar", "04_notas.py": "notas"}
 
@@ -159,6 +165,71 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
     assert result["status"] == "completed"
 
 
+def test_stage_output_path_inclui_mapa_do_microfone(tmp_path):
+    evento = "2026_11_25_10_00_reuniao"
+    project_with_event(tmp_path, evento)
+    caminho = stage_output_path(tmp_path, evento, "mapear")
+
+    assert caminho.name == f"{evento}_mapa_voz.json"
+    assert caminho.parent.name == "_tmp"
+
+
+def test_validate_stage_output_rejeita_mapa_sem_status(tmp_path):
+    evento = "2026_11_25_10_00_reuniao"
+    project_with_event(tmp_path, evento)
+    caminho = stage_output_path(tmp_path, evento, "mapear")
+    caminho.parent.mkdir(parents=True)
+    caminho.write_text('{"status": "talvez"}', encoding="utf-8")
+
+    assert validate_stage_output("mapear", caminho) is False
+
+    caminho.write_text('{"status": "unknown", "reason": "sem_microfone"}', encoding="utf-8")
+    assert validate_stage_output("mapear", caminho) is True
+
+
+def test_alinhar_desatualizado_pelo_mapa_e_refeito(tmp_path):
+    evento = "2026_11_25_10_00_reuniao"
+    project_with_event(tmp_path, evento)
+    job = create_job(tmp_path, [evento])
+
+    for etapa in ("transcrever", "diarizar", "fundir"):
+        saida = stage_output_path(tmp_path, evento, etapa)
+        saida.parent.mkdir(parents=True, exist_ok=True)
+        saida.write_text('[{"segment": 1}]', encoding="utf-8")
+
+    mapa = stage_output_path(tmp_path, evento, "mapear")
+    mapa.parent.mkdir(parents=True, exist_ok=True)
+    mapa.write_text('{"status": "unknown"}', encoding="utf-8")
+
+    transcricao = stage_output_path(tmp_path, evento, "alinhar")
+    transcricao.parent.mkdir(parents=True, exist_ok=True)
+    transcricao.write_text("# velho\n", encoding="utf-8")
+    notas = stage_output_path(tmp_path, evento, "notas")
+    notas.parent.mkdir(parents=True, exist_ok=True)
+    notas.write_text("# velho\n", encoding="utf-8")
+
+    import os
+    import time
+
+    antigo = time.time() - 3600
+    os.utime(transcricao, (antigo, antigo))
+    os.utime(notas, (antigo, antigo))
+
+    chamadas = []
+    script_etapa = {"03_alinhar.py": "alinhar", "04_notas.py": "notas"}
+
+    def fake_runner(command, **kwargs):
+        etapa = script_etapa[Path(command[1]).name]
+        chamadas.append(etapa)
+        saida = stage_output_path(tmp_path, evento, etapa)
+        saida.write_text(f"# {etapa}\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "ok", "")
+
+    run_job(tmp_path, job["job_id"], command_runner=fake_runner)
+
+    assert chamadas == ["alinhar", "notas"]
+
+
 def test_run_job_continues_batch_after_event_failure(tmp_path):
     first = "2026_10_21_09_00_primeiro"
     second = "2026_10_21_10_00_segundo"
@@ -172,6 +243,7 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
         "01_transcrever.py": "transcrever",
         "02_diarizar.py": "diarizar",
         "fundir.py": "fundir",
+        "mapear_microfone.py": "mapear",
         "03_alinhar.py": "alinhar",
         "04_notas.py": "notas",
     }
@@ -184,7 +256,12 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
             return subprocess.CompletedProcess(command, 1, "", "falha de teste")
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text('[{"segment":1}]' if output.suffix == ".json" else "# resultado\n", encoding="utf-8")
+        if stage == "mapear":
+            output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif output.suffix == ".json":
+            output.write_text('[{"segment":1}]', encoding="utf-8")
+        else:
+            output.write_text("# resultado\n", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "ok", "")
 
     result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)

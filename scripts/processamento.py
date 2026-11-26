@@ -17,7 +17,7 @@ from typing import Optional
 import yaml
 
 
-STAGES = ("transcrever", "diarizar", "fundir", "alinhar", "notas")
+STAGES = ("transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas")
 _LOG_REDACTIONS = (
     (re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s]+"), r"\1[REDACTED]"),
     (re.compile(r"\bhf_[A-Za-z0-9]{10,}\b"), "[REDACTED]"),
@@ -76,6 +76,7 @@ def stage_output_path(project_root: Path, event: str, stage: str) -> Path:
         "transcrever": temporary / f"{event}_transcricao.json",
         "diarizar": temporary / f"{event}_diarizacao.json",
         "fundir": temporary / f"{event}_diarizacao_fundida.json",
+        "mapear": temporary / f"{event}_mapa_voz.json",
         "alinhar": transcriptions / f"{event}.md",
         "notas": event_dir / "notas" / f"{event}.md",
     }
@@ -252,6 +253,12 @@ def validate_stage_output(stage: str, output: Path) -> bool:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return False
         return isinstance(data, list) and bool(data)
+    if stage == "mapear":
+        try:
+            data = json.loads(output.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return isinstance(data, dict) and data.get("status") in {"matched", "unknown"}
     if stage in {"alinhar", "notas"}:
         return bool(output.read_text(encoding="utf-8").strip())
     raise ValueError(f"etapa desconhecida: {stage}")
@@ -298,9 +305,20 @@ def _stage_scripts(project_root: Path) -> dict:
         "transcrever": scripts / "01_transcrever.py",
         "diarizar": scripts / "02_diarizar.py",
         "fundir": scripts / "fundir.py",
+        "mapear": scripts / "mapear_microfone.py",
         "alinhar": scripts / "03_alinhar.py",
         "notas": scripts / "04_notas.py",
     }
+
+
+def _desatualizado(project_root: Path, event: str, stage: str, output: Path) -> bool:
+    """Etapas derivadas do mapa precisam ser mais novas que ele."""
+    if stage not in {"alinhar", "notas"}:
+        return False
+    mapa = stage_output_path(project_root, event, "mapear")
+    if not (mapa.is_file() and output.is_file()):
+        return False
+    return output.stat().st_mtime < mapa.stat().st_mtime
 
 
 def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> dict:
@@ -322,7 +340,9 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
 
                 for stage in STAGES:
                     output = stage_output_path(project_root, event, stage)
-                    if validate_stage_output(stage, output):
+                    if validate_stage_output(stage, output) and not _desatualizado(
+                        project_root, event, stage, output
+                    ):
                         if stage not in state["completed_stages"]:
                             state["completed_stages"].append(stage)
                         state["current_stage"] = stage
