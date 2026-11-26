@@ -67,3 +67,100 @@ def test_extrair_embeddings_por_speaker_normaliza_e_ignora_segmentos_curtos():
     assert set(embeddings) == {"SPEAKER_00", "SPEAKER_02"}
     for vetor in embeddings.values():
         assert abs(float(np.linalg.norm(vetor)) - 1.0) < 1e-6
+
+
+def test_absorver_fragmentos_junta_no_speaker_mais_similar():
+    from fundir import absorver_fragmentos
+
+    diarizacao = [
+        {"start": 0.0, "end": 120.0, "speaker": "SPEAKER_00"},
+        {"start": 120.0, "end": 400.0, "speaker": "SPEAKER_01"},
+        {"start": 400.0, "end": 405.0, "speaker": "SPEAKER_02"},
+    ]
+    embeddings = {
+        "SPEAKER_00": _vetor("x"),
+        "SPEAKER_01": _vetor("y"),
+        "SPEAKER_02": np.array([0.9, 0.4358898943540674]) / np.linalg.norm([0.9, 0.4358898943540674]),
+    }
+    por_speaker = {sp: [s for s in diarizacao if s["speaker"] == sp] for sp in embeddings}
+
+    fundidos, decisoes = absorver_fragmentos(embeddings, por_speaker, limite_segundos=60.0)
+
+    assert fundidos["SPEAKER_02"] == "SPEAKER_00"
+    assert decisoes == [
+        {
+            "fragmento": "SPEAKER_02",
+            "absorvido_em": "SPEAKER_00",
+            "similaridade": 0.9,
+            "duracao_s": 5.0,
+        }
+    ]
+
+
+def test_absorver_fragmentos_nao_mexe_em_speaker_longo():
+    from fundir import absorver_fragmentos
+
+    diarizacao = [
+        {"start": 0.0, "end": 90.0, "speaker": "SPEAKER_00"},
+        {"start": 90.0, "end": 300.0, "speaker": "SPEAKER_01"},
+    ]
+    embeddings = {"SPEAKER_00": _vetor("x"), "SPEAKER_01": _vetor("y")}
+    por_speaker = {sp: [s for s in diarizacao if s["speaker"] == sp] for sp in embeddings}
+
+    fundidos, decisoes = absorver_fragmentos(embeddings, por_speaker, limite_segundos=60.0)
+
+    assert fundidos == {"SPEAKER_00": "SPEAKER_00", "SPEAKER_01": "SPEAKER_01"}
+    assert decisoes == []
+
+
+def test_absorver_fragmentos_mantem_fragmento_sem_embedding():
+    from fundir import absorver_fragmentos
+
+    diarizacao = [
+        {"start": 0.0, "end": 120.0, "speaker": "SPEAKER_00"},
+        {"start": 120.0, "end": 122.0, "speaker": "SPEAKER_03"},
+    ]
+    embeddings = {"SPEAKER_00": _vetor("x")}
+    por_speaker = {
+        "SPEAKER_00": [diarizacao[0]],
+        "SPEAKER_03": [diarizacao[1]],
+    }
+
+    fundidos, decisoes = absorver_fragmentos(embeddings, por_speaker, limite_segundos=60.0)
+
+    assert fundidos["SPEAKER_03"] == "SPEAKER_03"
+    assert decisoes == []
+
+
+def test_absorver_fragmentos_respeita_cluster_longo_ja_fundido():
+    """Fragmento curto não pode arrastar um cluster longo já fundido por similaridade.
+
+    SPEAKER_02 (10 s) tem similaridade 0.87 com SPEAKER_01 e é fundido nele antes
+    da absorção; o cluster resultante tem 210 s, então não é fragmento. Sem esse
+    cuidado, a absorção desfaria a fusão por limiar (limiar_fusao)."""
+    from fundir import absorver_fragmentos, fundir_por_similaridade
+
+    def _v(graus):
+        rad = np.deg2rad(graus)
+        return np.array([np.cos(rad), np.sin(rad)])
+
+    diarizacao = [
+        {"start": 0.0, "end": 100.0, "speaker": "SPEAKER_00"},
+        {"start": 100.0, "end": 300.0, "speaker": "SPEAKER_01"},
+        {"start": 300.0, "end": 310.0, "speaker": "SPEAKER_02"},
+    ]
+    embeddings = {
+        "SPEAKER_00": _v(0),
+        "SPEAKER_01": _v(40),
+        "SPEAKER_02": _v(70),
+    }
+    por_speaker = {sp: [s for s in diarizacao if s["speaker"] == sp] for sp in embeddings}
+
+    fundidos_similaridade = fundir_por_similaridade(embeddings, por_speaker, limiar=0.85)
+    fundidos, decisoes = absorver_fragmentos(
+        embeddings, por_speaker, limite_segundos=60.0, fundidos=fundidos_similaridade
+    )
+
+    assert fundidos_similaridade["SPEAKER_02"] == "SPEAKER_01"
+    assert fundidos == fundidos_similaridade
+    assert decisoes == []

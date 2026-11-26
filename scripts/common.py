@@ -40,6 +40,10 @@ def audio_paths(nome_base: str) -> dict:
         "transcricao_json": tmp / f"{nome_base}_transcricao.json",
         "diarizacao_json": tmp / f"{nome_base}_diarizacao.json",
         "diarizacao_fundida_json": tmp / f"{nome_base}_diarizacao_fundida.json",
+        "mic_pcm": audio / "bruto" / f"{nome_base}_mic.pcm",
+        "tab_pcm": audio / "bruto" / f"{nome_base}_tab.pcm",
+        "mapa_voz_json": tmp / f"{nome_base}_mapa_voz.json",
+        "fragmentos_json": tmp / f"{nome_base}_fragmentos.json",
         "transcricao_md": trans / f"{nome_base}.md",
         "notas_md": notas / f"{nome_base}.md",
     }

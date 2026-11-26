@@ -14,6 +14,7 @@ diarizacao:
   min_speakers: null       # null = automático
   max_speakers: null
   limiar_fusao: 0.5        # similaridade mínima (cosine) para fundir speakers (0.0-1.0)
+  absorver_fragmentos_segundos: 60   # clusters de fala abaixo disso são absorvidos
 
 # Selecione um único perfil em `active`.
 # Perfis disponíveis: llama-cpp | ollama-local | ollama-cloud | llm-studio | openrouter.

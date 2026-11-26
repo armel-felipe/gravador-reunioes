@@ -4,6 +4,11 @@ Estratégia: para cada speaker, extrai o embedding médio de voz (até 20 segmen
 mais longos). Funde dois speakers apenas se a similaridade cosine entre os
 embeddings for >= limiar (default 0.85) — sem heurística de duração/vizinhança,
 evitando juntar pessoas diferentes por engano.
+
+Depois da fusão, clusters de fala curtos (abaixo de
+`diarizacao.absorver_fragmentos_segundos`) são absorvidos no speaker de maior
+similaridade de voz, sem limiar absoluto, e cada decisão é registrada para
+auditoria em `audio_paths(...)["fragmentos_json"]`.
 """
 import json
 import os
@@ -133,10 +138,85 @@ def extrair_embeddings_por_speaker(waveform, sample_rate: int, diarizacao: list,
     return embeddings
 
 
-def fundir_por_embedding(wav_path: str, diarizacao: list, token: str, limiar: float = 0.85) -> list:
-    """Funde speakers com similaridade de voz >= limiar. Retorna a diarização fundida."""
+def absorver_fragmentos(
+    embeddings: dict,
+    por_speaker: dict,
+    limite_segundos: float = 60.0,
+    fundidos: dict = None,
+) -> tuple:
+    """Absorve clusters curtos no speaker de maior similaridade de voz.
+
+    Decisão do projeto: sem limiar absoluto — o mais parecido vence. O objetivo é
+    não tratar ruído, cross-talk ou respiração como participante novo.
+
+    `fundidos` é o mapa já produzido por `fundir_por_similaridade` (opcional);
+    sem ele a absorção parte do mapa identidade. A unidade avaliada é o cluster
+    pós-fusão (soma de fala de todos os rótulos que caíram nele), nunca um rótulo
+    isolado já fundido, e o embedding do cluster é o do seu rótulo representante.
+    Fragmentos são processados do mais curto para o mais longo, uma única
+    passada, para que o resultado seja determinístico.
+    """
+    fundidos = dict(fundidos) if fundidos else {sp: sp for sp in por_speaker}
+    duracao = {
+        sp: sum(s["end"] - s["start"] for s in segs)
+        for sp, segs in por_speaker.items()
+    }
+
+    def duracoes_por_cluster() -> dict:
+        totais = {}
+        for sp, rotulo in fundidos.items():
+            totais[rotulo] = totais.get(rotulo, 0.0) + duracao.get(sp, 0.0)
+        return totais
+
+    totais = duracoes_por_cluster()
+    fragmentos = sorted(
+        (rotulo for rotulo, total in totais.items()
+         if total < limite_segundos and rotulo in embeddings),
+        key=lambda rotulo: (totais[rotulo], rotulo),
+    )
+
+    decisoes = []
+    for fragmento in fragmentos:
+        # Rótulo já absorvido junto com outro fragmento nesta mesma passada.
+        if fundidos.get(fragmento) != fragmento:
+            continue
+        totais = duracoes_por_cluster()
+        # O cluster pode ter crescido ao absorver fragmentos anteriores.
+        if totais.get(fragmento, 0.0) >= limite_segundos:
+            continue
+        destinos = [
+            rotulo for rotulo in totais
+            if rotulo != fragmento and rotulo in embeddings
+        ]
+        pontuacoes = {
+            rotulo: float(np.dot(embeddings[fragmento], embeddings[rotulo]))
+            for rotulo in destinos
+        }
+        if not pontuacoes:
+            continue
+        alvo = max(pontuacoes, key=lambda rotulo: pontuacoes[rotulo])
+        for sp, rotulo in fundidos.items():
+            if rotulo == fragmento:
+                fundidos[sp] = alvo
+        decisoes.append({
+            "fragmento": fragmento,
+            "absorvido_em": alvo,
+            "similaridade": round(pontuacoes[alvo], 4),
+            "duracao_s": round(totais[fragmento], 2),
+        })
+    return fundidos, decisoes
+
+
+def fundir_por_embedding(
+    wav_path: str,
+    diarizacao: list,
+    token: str,
+    limiar: float = 0.85,
+    limite_fragmento_s: float = 60.0,
+) -> tuple:
+    """Funde por similaridade e absorve fragmentos. Retorna (diarização, decisões)."""
     if len({s["speaker"] for s in diarizacao}) <= 1:
-        return diarizacao
+        return diarizacao, []
 
     waveform, sample_rate = torchaudio.load(wav_path)
     modelo = carregar_modelo_embedding(token)
@@ -146,10 +226,13 @@ def fundir_por_embedding(wav_path: str, diarizacao: list, token: str, limiar: fl
     embeddings = extrair_embeddings_por_speaker(waveform, sample_rate, diarizacao, modelo)
 
     if len(embeddings) <= 1:
-        return diarizacao
+        return diarizacao, []
 
     fundidos = fundir_por_similaridade(embeddings, por_speaker, limiar)
-    return re_rotular(diarizacao, fundidos)
+    fundidos, decisoes = absorver_fragmentos(
+        embeddings, por_speaker, limite_fragmento_s, fundidos
+    )
+    return re_rotular(diarizacao, fundidos), decisoes
 
 
 def main(nome_base: str):
@@ -159,12 +242,20 @@ def main(nome_base: str):
     with open(paths["diarizacao_json"], encoding="utf-8") as f:
         diarizacao = json.load(f)
     limiar = cfg.get("diarizacao", {}).get("limiar_fusao", 0.85)
+    limite = cfg.get("diarizacao", {}).get("absorver_fragmentos_segundos", 60)
     antes = len({s["speaker"] for s in diarizacao})
-    fundida = fundir_por_embedding(str(paths["wav"]), diarizacao, token, limiar=limiar)
+    fundida, decisoes = fundir_por_embedding(
+        str(paths["wav"]), diarizacao, token, limiar=limiar, limite_fragmento_s=limite
+    )
     depois = len({s["speaker"] for s in fundida})
     with open(paths["diarizacao_fundida_json"], "w", encoding="utf-8") as f:
         json.dump(fundida, f, ensure_ascii=False, indent=2)
-    print(f"Fusão: {antes} → {depois} speakers (limiar {limiar}) → {paths['diarizacao_fundida_json']}")
+    with open(paths["fragmentos_json"], "w", encoding="utf-8") as f:
+        json.dump(decisoes, f, ensure_ascii=False, indent=2)
+    print(
+        f"Fusão: {antes} → {depois} speakers (limiar {limiar}, "
+        f"fragmentos {len(decisoes)}) → {paths['diarizacao_fundida_json']}"
+    )
 
 
 if __name__ == "__main__":
