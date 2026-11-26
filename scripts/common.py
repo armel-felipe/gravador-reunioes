@@ -1,6 +1,8 @@
 """Funções compartilhadas: config e caminhos."""
-import yaml
+import json
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -47,3 +49,14 @@ def audio_paths(nome_base: str) -> dict:
         "transcricao_md": trans / f"{nome_base}.md",
         "notas_md": notas / f"{nome_base}.md",
     }
+
+
+def ler_mapa_voz(caminho) -> dict:
+    """Lê o mapa do microfone; devolve None se ausente, corrompido ou inválido."""
+    try:
+        dados = json.loads(Path(caminho).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError):
+        return None
+    if isinstance(dados, dict) and dados.get("status") in {"matched", "unknown"}:
+        return dados
+    return None

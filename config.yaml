@@ -16,6 +16,11 @@ diarizacao:
   limiar_fusao: 0.5        # similaridade mínima (cosine) para fundir speakers (0.0-1.0)
   absorver_fragmentos_segundos: 60   # clusters de fala abaixo disso são absorvidos
 
+mapeamento_mic:
+  limiar: 0.60             # similaridade mínima com o melhor speaker do mix
+  margem: 0.10             # vantagem mínima sobre o segundo colocado
+  dominancia_minima: 0.70  # fração mínima de fala do cluster dominante do mic
+
 # Selecione um único perfil em `active`.
 # Perfis disponíveis: llama-cpp | ollama-local | ollama-cloud | llm-studio | openrouter.
 llm:
