@@ -1192,7 +1192,7 @@ Em `scripts/test_processamento.py`:
     assert state["completed_stages"] == ["transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas"]
 ```
 
-2. `test_run_job_skips_valid_outputs_when_resuming` — criar também o mapa válido e mantê-lo atualizado:
+2. `test_run_job_skips_valid_outputs_when_resuming` — criar também o mapa válido:
 
 ```python
     for stage in ("transcrever", "diarizar", "fundir"):
@@ -1203,7 +1203,36 @@ Em `scripts/test_processamento.py`:
     mapa.write_text('{"status": "unknown"}', encoding="utf-8")
 ```
 
-3. Em `test_run_job_continues_batch_after_event_failure`, `test_run_job_removes_output_from_failed_stage_before_resume` e demais que montam `script_stage`, incluir `"mapear_microfone.py": "mapear"` e escrever `'{"status": "unknown"}'` quando a etapa for `mapear`. Para o `script_stage` parcial de resume, adicionar `"mapear_microfone.py": "mapear"` se a etapa não estiver pré-criada.
+3. `test_run_job_continues_batch_after_event_failure` — acrescentar a etapa ao mapa de scripts e escrever o JSON do mapa:
+
+```python
+    script_stage = {
+        "01_transcrever.py": "transcrever",
+        "02_diarizar.py": "diarizar",
+        "fundir.py": "fundir",
+        "mapear_microfone.py": "mapear",
+        "03_alinhar.py": "alinhar",
+        "04_notas.py": "notas",
+    }
+
+    def fake_runner(command, **kwargs):
+        stage = script_stage[Path(command[1]).name]
+        event = command[-1]
+        calls.append((event, stage))
+        if event == first and stage == "diarizar":
+            return subprocess.CompletedProcess(command, 1, "", "falha de teste")
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        if stage == "mapear":
+            output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif output.suffix == ".json":
+            output.write_text('[{"segment":1}]', encoding="utf-8")
+        else:
+            output.write_text("# resultado\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "ok", "")
+```
+
+4. `test_run_job_removes_output_from_failed_stage_before_resume` não usa `script_stage` e falha já em `transcrever` — não precisa de alteração.
 
 - [ ] **Step 5: Rodar a suíte do worker duas vezes**
 
