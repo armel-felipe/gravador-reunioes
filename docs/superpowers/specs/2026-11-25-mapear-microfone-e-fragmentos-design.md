@@ -49,7 +49,7 @@ Cada unidade tem uma responsabilidade única e interface própria:
 - `scripts/fundir.py`
   - `extrair_embeddings_por_speaker(waveform, sample_rate, diarizacao, modelo) -> dict[str, np.ndarray]` — extrai o embedding médio normalizado por speaker (até 20 segmentos mais longos com pelo menos 0,5 s). Reaproveitado pela fusão e pelo mapa.
   - `absorver_fragmentos(embeddings, por_speaker, limite_segundos) -> tuple[dict, list]` — devolve o mapa de fusão atualizado e a lista de decisões `{fragmento, absorvido_em, similaridade, duracao_s}`.
-  - `fundir_por_embedding(wav_path, diarizacao, token, limiar, limite_fragmento_s)` mantém o formato de retorno atual (lista de segmentos) e passa a absorver fragmentos antes de `re_rotular`.
+  - `fundir_por_embedding(wav_path, diarizacao, token, limiar, limite_fragmento_s) -> tuple[list, list]` — devolve os segmentos fundidos e a lista de decisões de absorção; é o único ponto que carrega o modelo e o WAV.
 - `scripts/mapear_microfone.py`
   - `decidir_mapeamento(embeddings_mix, embeddings_mic, limiar, margem) -> dict` — função pura, sem I/O.
   - `mapear_evento(nome_base, cfg) -> dict` — converte o PCM em WAV temporário, diariza o canal do microfone, extrai embeddings dos dois lados, decide e grava o mapa.
