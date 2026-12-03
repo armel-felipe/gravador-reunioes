@@ -8,6 +8,10 @@ whisper:
   device: "auto"           # auto | cpu | cuda | mps
   compute_type: "auto"     # auto | int8 | float16
 
+gravacao:
+  max_duracao_segundos: 43200 # Limite de 12 horas por sessão
+  tolerancia_frames_futuros_segundos: 5 # Compensa a latência de entrega dos chunks
+
 diarizacao:
   model: "pyannote/speaker-diarization-3.1"
   device: "auto"           # auto | cpu | mps | cuda (auto = mps no Apple Silicon, senão cpu)

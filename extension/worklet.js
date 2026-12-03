@@ -10,6 +10,31 @@ class PCM16Processor extends AudioWorkletProcessor {
     // antigo) — evita milhares de mensagens WebSocket por minuto.
     this.buffer = new Int16Array(4096);
     this.bufferLen = 0;
+    this.bufferStartFrame = null;
+    this.port.onmessage = (event) => {
+      if (event.data && event.data.type === "flush") {
+        this.flush();
+      }
+    };
+  }
+
+  flush() {
+    if (this.bufferLen > 0) {
+      const partial = this.buffer.slice(0, this.bufferLen);
+      this.port.postMessage(
+        {
+          type: "audio",
+          channel: this.channel,
+          pcm: partial.buffer,
+          start_frame: this.bufferStartFrame,
+        },
+        [partial.buffer]
+      );
+      this.buffer = new Int16Array(4096);
+      this.bufferLen = 0;
+      this.bufferStartFrame = null;
+    }
+    this.port.postMessage({ type: "flushed" });
   }
 
   process(inputs, outputs) {
@@ -25,14 +50,23 @@ class PCM16Processor extends AudioWorkletProcessor {
       // Converte Float32 → PCM16 e acumula
       const buf = input[0];
       for (let i = 0; i < buf.length; i++) {
+        if (this.bufferLen === 0) {
+          this.bufferStartFrame = currentFrame + i;
+        }
         this.buffer[this.bufferLen++] = Math.max(-1, Math.min(1, buf[i])) * 32767;
         if (this.bufferLen >= 4096) {
           this.port.postMessage(
-            { channel: this.channel, pcm: this.buffer.buffer },
+            {
+              type: "audio",
+              channel: this.channel,
+              pcm: this.buffer.buffer,
+              start_frame: this.bufferStartFrame,
+            },
             [this.buffer.buffer]
           );
           this.buffer = new Int16Array(4096);
           this.bufferLen = 0;
+          this.bufferStartFrame = null;
         }
       }
     }

@@ -39,7 +39,9 @@ def load_config() -> dict:
 
 app = FastAPI()
 # O AudioStore cria 99_material/<evento>/audio/ com bruto/ e o wav mixado.
-AUDIO_DIR = Path(load_config()["caminhos"]["material_dir"])
+CONFIG = load_config()
+AUDIO_DIR = Path(CONFIG["caminhos"]["material_dir"])
+MAX_RECORDING_DURATION_SECONDS = CONFIG["gravacao"]["max_duracao_segundos"]
 
 
 @app.get("/health")
@@ -55,7 +57,11 @@ async def ws_endpoint(ws: WebSocket):
         return
     await ws.accept()
     # Cada conexão tem seu próprio store — conexões simultâneas não interferem.
-    store = AudioStore(AUDIO_DIR)
+    store = AudioStore(
+        AUDIO_DIR,
+        max_duration_seconds=MAX_RECORDING_DURATION_SECONDS,
+        future_tolerance_seconds=CONFIG["gravacao"]["tolerancia_frames_futuros_segundos"],
+    )
     started = False
     try:
         while True:
@@ -82,7 +88,24 @@ async def ws_endpoint(ws: WebSocket):
                     continue
                 channel = msg.get("channel", "tab")
                 chunk = base64.b64decode(msg["data"])
-                store.append(channel, chunk)
+                start_frame = msg.get("start_frame")
+                if start_frame is not None and (
+                    not isinstance(start_frame, int)
+                    or isinstance(start_frame, bool)
+                    or start_frame < 0
+                ):
+                    await ws.send_text(json.dumps({
+                        "type": "error",
+                        "message": "start_frame inválido",
+                    }))
+                    continue
+                try:
+                    store.append(channel, chunk, start_frame=start_frame)
+                except ValueError as erro:
+                    await ws.send_text(json.dumps({
+                        "type": "error",
+                        "message": str(erro),
+                    }))
             elif msg.get("type") == "end":
                 if not started:
                     await ws.send_text(json.dumps({"type": "error", "message": "sessão não iniciada"}))

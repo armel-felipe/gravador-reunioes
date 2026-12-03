@@ -17,12 +17,17 @@ function connectWs() {
   });
 }
 
-function sendPcmToServer(channel, pcmBuffer) {
+function sendPcmToServer(channel, pcmBuffer, startFrame) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const bytes = new Uint8Array(pcmBuffer);
   let bin = "";
   for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  ws.send(JSON.stringify({ type: "audio", channel, data: btoa(bin) }));
+  ws.send(JSON.stringify({
+    type: "audio",
+    channel,
+    start_frame: startFrame,
+    data: btoa(bin),
+  }));
 }
 
 async function sendAudio(channel, stream, volume) {
@@ -35,12 +40,35 @@ async function sendAudio(channel, stream, volume) {
   const node = new AudioWorkletNode(ctx, "pcm16-processor", {
     processorOptions: { channel }
   });
-  node.port.onmessage = (e) => sendPcmToServer(e.data.channel, e.data.pcm);
+  node.port.onmessage = (e) => {
+    if (e.data.type === "audio") {
+      sendPcmToServer(e.data.channel, e.data.pcm, e.data.start_frame);
+    }
+  };
 
   source.connect(node);
   node.connect(gain);
   gain.connect(ctx.destination);
   workletNodes.push(node);
+}
+
+function flushWorkletNodes() {
+  return Promise.all(workletNodes.map((node) => new Promise((resolve) => {
+    let timeout;
+    const onMessage = (event) => {
+      if (!event.data || event.data.type !== "flushed") return;
+      clearTimeout(timeout);
+      node.port.removeEventListener("message", onMessage);
+      resolve();
+    };
+    node.port.addEventListener("message", onMessage);
+    node.port.start();
+    timeout = setTimeout(() => {
+      node.port.removeEventListener("message", onMessage);
+      resolve();
+    }, 2000);
+    node.port.postMessage({ type: "flush" });
+  })));
 }
 
 async function startRecording(nome, streamId, comMic) {
@@ -83,14 +111,17 @@ async function startRecording(nome, streamId, comMic) {
     }
     return { ok: true };
   } catch (e) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      await flushWorkletNodes();
+      ws.send(JSON.stringify({ type: "end" }));
+      ws.close();
+    }
     if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
     if (micStream) micStream.getTracks().forEach((t) => t.stop());
     tabStream = null;
     micStream = null;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "end" }));
-      ws.close();
-    }
     ws = null;
     throw e;
   }
@@ -103,8 +134,11 @@ function stopRecording() {
 
   stopPromise = (async () => {
     const currentWs = ws;
+    if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
+    if (micStream) micStream.getTracks().forEach((t) => t.stop());
     if (currentWs && currentWs.readyState === WebSocket.OPEN) {
       try {
+        await flushWorkletNodes();
         await aguardarEncerramento(currentWs);
       } catch (e) {
         // O servidor ainda salva o que recebeu quando a conexão cai.
