@@ -243,6 +243,7 @@ def test_mapear_evento_erro_do_ffmpeg_degrada_sem_levantar(tmp_path, monkeypatch
     paths = _evento_falso(tmp_path, int(16000 * 10) * 2)
     monkeypatch.setattr("mapear_microfone.audio_paths", lambda _: paths)
     monkeypatch.setattr("mapear_microfone._duracao_wav", lambda _: 10.0)
+    monkeypatch.setattr("mapear_microfone.carregar_token", lambda: "token")
 
     def fake_converter(*_):
         raise subprocess.CalledProcessError(1, ["ffmpeg"])
