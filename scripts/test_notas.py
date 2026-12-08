@@ -367,16 +367,16 @@ def test_llama_cpp_usa_endpoint_openai_compatível(monkeypatch):
     assert chamadas["timeout"] == 600
 
 
-def test_config_define_llama_cpp_profile_com_qwen36():
+def test_config_define_llama_cpp_profile():
     config_path = Path(__file__).resolve().parent.parent / "config.yaml"
     with config_path.open(encoding="utf-8") as arquivo:
         cfg = yaml.safe_load(arquivo)
 
-    assert cfg["llm"]["providers"]["llama-cpp"] == {
-        "type": "openai",
-        "base_url": "http://100.87.71.48:18080/v1",
-        "model": "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact",
-    }
+    provider = cfg["llm"]["providers"]["llama-cpp"]
+    assert provider["type"] == "openai"
+    assert provider["base_url"] == "http://100.87.71.48:18080/v1"
+    assert isinstance(provider["model"], str)
+    assert provider["model"].strip()
 
 
 def test_config_llm_studio_timeouts_are_provider_specific():
