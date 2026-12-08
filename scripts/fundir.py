@@ -235,6 +235,7 @@ def absorver_fragmentos(
     limite_segundos: float = 60.0,
     fundidos: dict = None,
     limiar_similaridade: float = 0.85,
+    evidence_pairs: dict = None,
 ) -> tuple:
     """Absorve clusters curtos somente quando a similaridade supera o limiar.
 
@@ -293,11 +294,33 @@ def absorver_fragmentos(
             and _embedding_valido(embeddings[rotulo])
         ]
         dimensoes_incompativeis = set()
+        evidencia_insuficiente = set()
         pontuacoes = {
             rotulo: None
             for rotulo in destinos
         }
         for rotulo in destinos:
+            if evidence_pairs is not None:
+                source_members = [
+                    sp for sp, destino in fundidos.items() if destino == fragmento
+                ]
+                target_members = [
+                    sp for sp, destino in fundidos.items() if destino == rotulo
+                ]
+                pair_scores = []
+                for source in source_members:
+                    for target in target_members:
+                        pair = evidence_pairs.get(tuple(sorted((source, target))))
+                        if not pair or pair.get("evidencias", 0) < 2:
+                            evidencia_insuficiente.add(rotulo)
+                            pair_scores = []
+                            break
+                        pair_scores.append(pair["similaridade"])
+                    if not pair_scores:
+                        break
+                if pair_scores:
+                    pontuacoes[rotulo] = min(pair_scores)
+                continue
             scores = [
                 _similaridade(embeddings[sp], embeddings[membro])
                 for sp, destino in fundidos.items()
@@ -318,8 +341,9 @@ def absorver_fragmentos(
             decisoes.append({
                 "tipo": "mantido_baixa_confianca", "fragmento": fragmento,
                 "motivo": (
-                    "dimensoes_incompativeis"
-                    if dimensoes_incompativeis else "similaridade_insuficiente"
+                    "evidencia_insuficiente" if evidencia_insuficiente
+                    else "dimensoes_incompativeis" if dimensoes_incompativeis
+                    else "similaridade_insuficiente"
                 ),
                 "duracao_s": round(totais[fragmento], 2),
                 "limiar": limiar_similaridade,
@@ -422,6 +446,7 @@ def fundir_por_embedding_com_auditoria(
     fundidos, decisoes_fragmentos = absorver_fragmentos(
         embeddings, por_speaker, limite_fragmento_s, fundidos,
         limiar_similaridade=limiar_fragmento,
+        evidence_pairs=evidence_pairs,
     )
     for decision in decisoes_fusao:
         if len(decision.get("origens", [])) == 2:

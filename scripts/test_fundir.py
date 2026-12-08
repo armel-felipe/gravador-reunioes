@@ -280,6 +280,34 @@ def test_par_com_evidencia_insuficiente_nao_e_candidato_a_fusao():
     assert candidatos[0]["automaticamente_elegivel"] is False
 
 
+def test_absorcao_fragmento_nao_funde_com_evidencia_de_um_unico_trecho():
+    from fundir import absorver_fragmentos
+
+    por_speaker = {
+        "A": [{"start": 0.0, "end": 120.0, "speaker": "A"}],
+        "B": [{"start": 120.0, "end": 125.0, "speaker": "B"}],
+    }
+    embeddings = {"A": _vetor("x"), "B": _vetor("x")}
+    evidence_pairs = {
+        ("A", "B"): {"similaridade": 1.0, "evidencias": 1},
+    }
+
+    result, decisions = absorver_fragmentos(
+        embeddings,
+        por_speaker,
+        fundidos={"A": "A", "B": "B"},
+        limiar_similaridade=0.85,
+        evidence_pairs=evidence_pairs,
+    )
+
+    assert result["B"] == "B"
+    assert any(
+        decision["fragmento"] == "B"
+        and decision["motivo"] == "evidencia_insuficiente"
+        for decision in decisions
+    )
+
+
 def _vetor(orientacao: str) -> np.ndarray:
     v = {"x": [1.0, 0.0], "y": [0.0, 1.0]}[orientacao]
     v = np.array(v)
