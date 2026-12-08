@@ -151,6 +151,7 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
         "02_diarizar.py": "diarizar",
         "fundir.py": "fundir",
         "mapear_microfone.py": "mapear",
+        "05_revisar_falantes.py": "revisar_falantes",
         "03_alinhar.py": "alinhar",
         "04_notas.py": "notas",
     }
@@ -162,6 +163,11 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
         output.parent.mkdir(parents=True, exist_ok=True)
         if stage == "mapear":
             output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif stage == "revisar_falantes":
+            output.write_text(
+                '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
+                encoding="utf-8",
+            )
         elif output.suffix == ".json":
             output.write_text('[{"text":"fala"}]', encoding="utf-8")
         else:
@@ -170,11 +176,13 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
 
     result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
 
-    assert calls == ["transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas"]
-    assert result["status"] == "completed"
+    assert calls == ["transcrever", "diarizar", "fundir", "mapear", "revisar_falantes"]
+    assert result["status"] == "awaiting_speaker_review"
     state = result["events_state"][event]
-    assert state["status"] == "completed"
-    assert state["completed_stages"] == ["transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas"]
+    assert state["status"] == "awaiting_speaker_review"
+    assert state["completed_stages"] == [
+        "transcrever", "diarizar", "fundir", "mapear", "revisar_falantes"
+    ]
 
 
 def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
@@ -187,6 +195,11 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
         output.write_text('[{"segment":1}]', encoding="utf-8")
     mapa = stage_output_path(tmp_path, event, "mapear")
     mapa.write_text('{"status": "unknown"}', encoding="utf-8")
+    review = stage_output_path(tmp_path, event, "revisar_falantes")
+    review.write_text(
+        '{"status":"confirmed","speakers":[{"speaker":"SPEAKER_00"}]}',
+        encoding="utf-8",
+    )
     calls = []
     script_stage = {"03_alinhar.py": "alinhar", "04_notas.py": "notas"}
 
@@ -202,6 +215,219 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
 
     assert calls == ["alinhar", "notas"]
     assert result["status"] == "completed"
+
+
+def test_run_job_pauses_for_speaker_review(tmp_path):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    for stage in ("transcrever", "diarizar", "fundir"):
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    mapping = stage_output_path(tmp_path, event, "mapear")
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text('{"status":"unknown"}', encoding="utf-8")
+    calls = []
+
+    def fake_runner(command, **kwargs):
+        calls.append(Path(command[1]).name)
+        output = (
+            tmp_path / "99_material" / event / "transcricoes" / "_tmp"
+            / f"{event}_revisao_falantes.json"
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            json.dumps({
+                "status": "awaiting_confirmation",
+                "speakers": [{"speaker": "SPEAKER_00"}],
+            }),
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(command, 0, "review ready", "")
+
+    result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
+
+    assert result["status"] == "awaiting_speaker_review"
+    assert result["events_state"][event]["status"] == "awaiting_speaker_review"
+    assert result["events_state"][event]["speaker_review_path"]
+    assert calls == ["05_revisar_falantes.py"]
+    assert not stage_output_path(tmp_path, event, "alinhar").exists()
+    assert not stage_output_path(tmp_path, event, "notas").exists()
+
+
+def _paused_review_job(tmp_path, event="2026_12_07_reuniao"):
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    for stage in ("transcrever", "diarizar", "fundir"):
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    mapping = stage_output_path(tmp_path, event, "mapear")
+    mapping.parent.mkdir(parents=True, exist_ok=True)
+    mapping.write_text('{"status":"unknown"}', encoding="utf-8")
+    manifest = stage_output_path(tmp_path, event, "revisar_falantes")
+    manifest.write_text(
+        json.dumps({
+            "status": "awaiting_confirmation",
+            "speakers": [{"speaker": "SPEAKER_00"}, {"speaker": "SPEAKER_01"}],
+            "confirmed_map": None,
+        }),
+        encoding="utf-8",
+    )
+    preview_dir = (
+        tmp_path / "99_material" / event / "transcricoes" / "_tmp" / "revisao_falantes"
+    )
+    preview_dir.mkdir(parents=True)
+    (preview_dir / "SPEAKER_00.wav").write_bytes(b"preview")
+    state = job["events_state"][event]
+    state["status"] = "awaiting_speaker_review"
+    state["current_stage"] = "revisar_falantes"
+    state["speaker_review_path"] = str(manifest)
+    state["completed_stages"] = [
+        "transcrever", "diarizar", "fundir", "mapear", "revisar_falantes"
+    ]
+    job["status"] = "awaiting_speaker_review"
+    save_job(tmp_path, job)
+    return job, manifest
+
+
+def test_resume_requires_map_and_valid_confirmation_runs_only_final_stages(tmp_path):
+    event = "2026_12_07_reuniao"
+    job, manifest = _paused_review_job(tmp_path, event)
+    for stage in ("alinhar", "notas"):
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("# stale output\n", encoding="utf-8")
+    calls = []
+
+    no_map_code = processar_cli.main(
+        ["resume", "--job-id", job["job_id"]],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+    assert no_map_code == 1
+    assert get_job_status(tmp_path, job["job_id"])["status"] == "awaiting_speaker_review"
+    assert calls == []
+
+    invalid_map_code = processar_cli.main(
+        [
+            "resume",
+            "--job-id",
+            job["job_id"],
+            "--speaker-map-json",
+            json.dumps({
+                "SPEAKER_00": {"kind": "participant", "name": "Not Listed"},
+                "SPEAKER_01": {"kind": "incidental", "name": None},
+            }),
+        ],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+    assert invalid_map_code == 1
+    assert get_job_status(tmp_path, job["job_id"])["status"] == "awaiting_speaker_review"
+    assert calls == []
+
+    speaker_map = {
+        "SPEAKER_00": {"kind": "participant", "name": "Participante"},
+        "SPEAKER_01": {"kind": "incidental", "name": None},
+    }
+    resume_code = processar_cli.main(
+        [
+            "resume",
+            "--job-id",
+            job["job_id"],
+            "--speaker-map-json",
+            json.dumps(speaker_map),
+        ],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+    assert resume_code == 0
+    assert json.loads(manifest.read_text(encoding="utf-8"))["status"] == "confirmed"
+    assert calls[-1][1] == "submit"
+    calls.clear()
+
+    def fake_runner(command, **kwargs):
+        calls.append(Path(command[1]).name)
+        stage = "alinhar" if Path(command[1]).name == "03_alinhar.py" else "notas"
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("# pronto\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
+    assert result["status"] == "completed"
+    assert calls == ["03_alinhar.py", "04_notas.py"]
+    assert not (
+        tmp_path / "99_material" / event / "transcricoes" / "_tmp" / "revisao_falantes"
+    ).exists()
+
+
+def test_status_paused_job_keeps_review_artifact_path(tmp_path, capsys):
+    event = "2026_12_07_reuniao"
+    job, manifest = _paused_review_job(tmp_path, event)
+
+    code = processar_cli.main(
+        ["status", "--job-id", job["job_id"]],
+        project_root=tmp_path,
+        command_runner=lambda *_args, **_kwargs: None,
+    )
+
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    state = result["jobs"][0]["events_state"][event]
+    assert result["jobs"][0]["status"] == "awaiting_speaker_review"
+    assert state["speaker_review_path"] == str(manifest)
+
+
+def test_worker_run_treats_review_pause_as_successful_nonterminal_state(monkeypatch):
+    monkeypatch.setattr(
+        processar_cli,
+        "run_job",
+        lambda *_args, **_kwargs: {"status": "awaiting_speaker_review"},
+    )
+
+    assert processar_cli.main(["run", "--job-id", "abc123"]) == 0
+
+
+def test_paused_job_reserves_event_until_speaker_review_is_confirmed(tmp_path):
+    event = "2026_12_07_reuniao"
+    paused, _ = _paused_review_job(tmp_path, event)
+    other = _create_job(tmp_path, [event])
+    calls = []
+
+    with pytest.raises(JobAlreadyRunning, match="já existe job ativo"):
+        launch_job(
+            tmp_path,
+            other["job_id"],
+            command_runner=lambda command, **kwargs: (
+                calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+            ),
+        )
+
+    assert calls == []
+    assert get_job_status(tmp_path, paused["job_id"])["status"] == "awaiting_speaker_review"
+
+
+def test_review_manifest_is_valid_stage_output_only_with_speakers(tmp_path):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+    output = stage_output_path(tmp_path, event, "revisar_falantes")
+    output.parent.mkdir(parents=True)
+    output.write_text('{"status":"awaiting_confirmation","speakers":[]}', encoding="utf-8")
+    assert validate_stage_output("revisar_falantes", output) is False
+    output.write_text(
+        '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
+        encoding="utf-8",
+    )
+    assert validate_stage_output("revisar_falantes", output) is True
 
 
 def test_stage_output_path_inclui_mapa_do_microfone(tmp_path):
@@ -239,6 +465,12 @@ def test_alinhar_desatualizado_pelo_mapa_e_refeito(tmp_path):
     mapa = stage_output_path(tmp_path, evento, "mapear")
     mapa.parent.mkdir(parents=True, exist_ok=True)
     mapa.write_text('{"status": "unknown"}', encoding="utf-8")
+    review = stage_output_path(tmp_path, evento, "revisar_falantes")
+    review.parent.mkdir(parents=True, exist_ok=True)
+    review.write_text(
+        '{"status":"confirmed","speakers":[{"speaker":"SPEAKER_00"}]}',
+        encoding="utf-8",
+    )
 
     transcricao = stage_output_path(tmp_path, evento, "alinhar")
     transcricao.parent.mkdir(parents=True, exist_ok=True)
@@ -283,13 +515,14 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
         "02_diarizar.py": "diarizar",
         "fundir.py": "fundir",
         "mapear_microfone.py": "mapear",
+        "05_revisar_falantes.py": "revisar_falantes",
         "03_alinhar.py": "alinhar",
         "04_notas.py": "notas",
     }
 
     def fake_runner(command, **kwargs):
         stage = script_stage[Path(command[1]).name]
-        event = command[-1]
+        event = command[2]
         calls.append((event, stage))
         if event == first and stage == "diarizar":
             return subprocess.CompletedProcess(command, 1, "", "falha de teste")
@@ -297,6 +530,11 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
         output.parent.mkdir(parents=True, exist_ok=True)
         if stage == "mapear":
             output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif stage == "revisar_falantes":
+            output.write_text(
+                '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
+                encoding="utf-8",
+            )
         elif output.suffix == ".json":
             output.write_text('[{"segment":1}]', encoding="utf-8")
         else:
@@ -306,8 +544,8 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
     result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
 
     assert result["events_state"][first]["status"] == "failed"
-    assert result["events_state"][second]["status"] == "completed"
-    assert result["status"] == "completed_with_errors"
+    assert result["events_state"][second]["status"] == "awaiting_speaker_review"
+    assert result["status"] == "awaiting_speaker_review"
     assert any(event == second for event, _ in calls)
 
 

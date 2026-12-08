@@ -12,6 +12,7 @@ from processamento import (
     JobAlreadyRunning,
     _material_root,
     create_job,
+    confirm_speaker_review,
     get_job_status,
     launch_job,
     list_jobs,
@@ -55,10 +56,27 @@ def _effective_status(project_root, job, command_runner):
     return job
 
 
-def _resume_job(project_root, job_id, command_runner):
+def _resume_job(project_root, job_id, command_runner, speaker_map=None, event=None):
     job = get_job_status(project_root, job_id)
     if job["status"] == "completed":
         raise ValueError("o job já foi concluído")
+    awaiting = [
+        name for name in job.get("events", [])
+        if job.get("events_state", {}).get(name, {}).get("status") == "awaiting_speaker_review"
+    ]
+    was_awaiting_review = bool(awaiting)
+    if awaiting:
+        if speaker_map is None:
+            raise ValueError("o job aguarda revisão; informe --speaker-map-json")
+        selected_event = event or (awaiting[0] if len(awaiting) == 1 else None)
+        if selected_event not in awaiting:
+            raise ValueError("selecione com --evento o evento que aguarda revisão")
+        job = confirm_speaker_review(project_root, job_id, selected_event, speaker_map)
+    elif speaker_map is not None:
+        raise ValueError("o job não está aguardando revisão de falantes")
+    if was_awaiting_review:
+        launched = launch_job(project_root, job_id, command_runner=command_runner)
+        return {"job_id": job_id, "status": launched["status"], "events": job["events"]}
     if job.get("launch_label") and job["status"] in {"queued", "running"}:
         check = command_runner(
             ["/bin/launchctl", "list", job["launch_label"]],
@@ -101,6 +119,7 @@ def build_parser():
     resume_target.add_argument("--pendentes", action="store_true")
     resume.add_argument("--participante", action="append")
     resume.add_argument("--participantes-json")
+    resume.add_argument("--speaker-map-json")
 
     return parser
 
@@ -114,7 +133,7 @@ def main(argv=None, project_root=None, command_runner=None):
     try:
         if args.action == "run":
             job = run_job(project_root, args.job_id)
-            return 0 if job["status"] == "completed" else 1
+            return 0 if job["status"] in {"completed", "awaiting_speaker_review"} else 1
 
         if args.action == "start":
             model_override = validate_model_override(args.modelo)
@@ -142,8 +161,12 @@ def main(argv=None, project_root=None, command_runner=None):
             return 0
 
         if args.action == "resume":
+            speaker_map = _speaker_map_from_json(args.speaker_map_json)
             if args.job_id:
-                result = _resume_job(project_root, args.job_id, command_runner)
+                result = _resume_job(
+                    project_root, args.job_id, command_runner,
+                    speaker_map=speaker_map,
+                )
             elif args.evento:
                 previous = next(
                     (
@@ -155,8 +178,14 @@ def main(argv=None, project_root=None, command_runner=None):
                     None,
                 )
                 if previous:
-                    result = _resume_job(project_root, previous["job_id"], command_runner)
+                    result = _resume_job(
+                        project_root, previous["job_id"], command_runner,
+                        speaker_map=speaker_map,
+                        event=args.evento,
+                    )
                 else:
+                    if speaker_map is not None:
+                        raise ValueError("não há job aguardando revisão para esse evento")
                     participants = _participants_for_events(
                         [args.evento], args.participante, args.participantes_json
                     )
@@ -178,6 +207,18 @@ def main(argv=None, project_root=None, command_runner=None):
         print(str(error), file=sys.stderr)
         return 1
     return 2
+
+
+def _speaker_map_from_json(value):
+    if value is None:
+        return None
+    try:
+        speaker_map = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise ValueError("--speaker-map-json deve conter JSON válido") from error
+    if not isinstance(speaker_map, dict):
+        raise ValueError("--speaker-map-json deve conter um objeto")
+    return speaker_map
 
 
 def _participants_for_events(events, single_names, participants_json):

@@ -6,6 +6,7 @@ import fcntl
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import uuid
@@ -17,7 +18,7 @@ from typing import Optional
 import yaml
 
 
-STAGES = ("transcrever", "diarizar", "fundir", "mapear", "alinhar", "notas")
+STAGES = ("transcrever", "diarizar", "fundir", "mapear", "revisar_falantes", "alinhar", "notas")
 _LOG_REDACTIONS = (
     (re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s]+"), r"\1[REDACTED]"),
     (re.compile(r"\bhf_[A-Za-z0-9]{10,}\b"), "[REDACTED]"),
@@ -91,6 +92,7 @@ def stage_output_path(project_root: Path, event: str, stage: str) -> Path:
         "diarizar": temporary / f"{event}_diarizacao.json",
         "fundir": temporary / f"{event}_diarizacao_fundida.json",
         "mapear": temporary / f"{event}_mapa_voz.json",
+        "revisar_falantes": temporary / f"{event}_revisao_falantes.json",
         "alinhar": transcriptions / f"{event}.md",
         "notas": event_dir / "notas" / f"{event}.md",
     }
@@ -210,14 +212,16 @@ def _launch_job_locked(project_root: Path, job_id: str, command_runner) -> dict:
     for existing in list_jobs(project_root):
         if existing["job_id"] == job_id:
             continue
-        if existing.get("status") not in {"queued", "running"}:
+        if existing.get("status") not in {"queued", "running", "awaiting_speaker_review"}:
             continue
         overlapping = set(existing.get("events", [])) & set(job["events"])
         if not overlapping:
             continue
         label = existing.get("launch_label")
         active = False
-        if label:
+        if existing.get("status") == "awaiting_speaker_review":
+            active = True
+        elif label:
             check = command_runner(
                 ["/bin/launchctl", "list", label],
                 check=False,
@@ -282,6 +286,17 @@ def validate_stage_output(stage: str, output: Path) -> bool:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return False
         return isinstance(data, dict) and data.get("status") in {"matched", "unknown"}
+    if stage == "revisar_falantes":
+        try:
+            data = json.loads(output.read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return (
+            isinstance(data, dict)
+            and data.get("status") in {"awaiting_confirmation", "confirmed"}
+            and isinstance(data.get("speakers"), list)
+            and bool(data["speakers"])
+        )
     if stage in {"alinhar", "notas"}:
         return bool(output.read_text(encoding="utf-8").strip())
     raise ValueError(f"etapa desconhecida: {stage}")
@@ -329,6 +344,7 @@ def _stage_scripts(project_root: Path) -> dict:
         "diarizar": scripts / "02_diarizar.py",
         "fundir": scripts / "fundir.py",
         "mapear": scripts / "mapear_microfone.py",
+        "revisar_falantes": scripts / "05_revisar_falantes.py",
         "alinhar": scripts / "03_alinhar.py",
         "notas": scripts / "04_notas.py",
     }
@@ -370,6 +386,8 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
                             state["completed_stages"].append(stage)
                         state["current_stage"] = stage
                         _save_event_state(project_root, job, event, state)
+                        if stage == "revisar_falantes" and _review_waiting(output):
+                            return _pause_for_speaker_review(project_root, job, event, state, output)
                         continue
 
                     state["current_stage"] = stage
@@ -379,6 +397,11 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
                     command = [sys.executable, str(stage_scripts[stage]), event]
                     if stage == "notas" and job.get("model_override"):
                         command.extend(["--modelo", job["model_override"]])
+                    if stage == "revisar_falantes":
+                        command.extend([
+                            "--participants-json",
+                            json.dumps(job["participants_by_event"][event], ensure_ascii=False),
+                        ])
                     completed = command_runner(
                         command,
                         cwd=str(project_root),
@@ -398,11 +421,15 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
                     if stage not in state["completed_stages"]:
                         state["completed_stages"].append(stage)
                     _save_event_state(project_root, job, event, state)
+                    if stage == "revisar_falantes" and _review_waiting(output):
+                        return _pause_for_speaker_review(project_root, job, event, state, output)
 
                 state["status"] = "completed"
                 state["current_stage"] = None
                 state["finished_at"] = _now()
                 state["error"] = None
+                review_dir = _material_root(project_root) / event / "transcricoes" / "_tmp" / "revisao_falantes"
+                shutil.rmtree(review_dir, ignore_errors=True)
                 _save_event_state(project_root, job, event, state)
         except Exception as error:
             state["status"] = "failed"
@@ -414,6 +441,68 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
     job["status"] = "completed" if all(s == "completed" for s in statuses) else "completed_with_errors"
     job["finished_at"] = _now()
     save_job(project_root, job)
+    return job
+
+
+def _review_waiting(output: Path) -> bool:
+    data = json.loads(output.read_text(encoding="utf-8"))
+    return data.get("status") == "awaiting_confirmation"
+
+
+def _pause_for_speaker_review(
+    project_root: Path, job: dict, event: str, state: dict, output: Path
+) -> dict:
+    state["status"] = "awaiting_speaker_review"
+    state["current_stage"] = "revisar_falantes"
+    state["speaker_review_path"] = str(output)
+    state["finished_at"] = None
+    state["error"] = None
+    _save_event_state(project_root, job, event, state)
+    job["status"] = "awaiting_speaker_review"
+    job["finished_at"] = None
+    job["error"] = None
+    save_job(project_root, job)
+    return job
+
+
+def confirm_speaker_review(
+    project_root: Path, job_id: str, event: str, speaker_map: dict
+) -> dict:
+    job = load_job(project_root, job_id)
+    if event not in job.get("events", []):
+        raise ValueError(f"evento não pertence ao job: {event}")
+    state = job["events_state"][event]
+    if state.get("status") != "awaiting_speaker_review":
+        raise ValueError("o job não está aguardando revisão de falantes")
+    manifest_path = stage_output_path(project_root, event, "revisar_falantes")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("status") != "awaiting_confirmation":
+        raise ValueError("manifesto de revisão não aguarda confirmação")
+    from revisao_falantes import validar_mapa_confirmado
+
+    speaker_ids = {
+        speaker["speaker"]
+        for speaker in manifest.get("speakers", [])
+        if isinstance(speaker, dict) and isinstance(speaker.get("speaker"), str)
+    }
+    confirmed = validar_mapa_confirmado(
+        speaker_map,
+        speaker_ids,
+        job["participants_by_event"][event],
+    )
+    for stage in ("alinhar", "notas"):
+        stage_output_path(project_root, event, stage).unlink(missing_ok=True)
+    manifest["confirmed_map"] = confirmed
+    manifest["status"] = "confirmed"
+    _atomic_write_json(manifest_path, manifest)
+    state["status"] = "queued"
+    state["error"] = None
+    state["finished_at"] = None
+    job["status"] = "queued"
+    job["finished_at"] = None
+    job["error"] = None
+    save_job(project_root, job)
+    _atomic_write_json(event_state_path(project_root, event), state)
     return job
 
 
