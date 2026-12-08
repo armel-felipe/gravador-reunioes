@@ -59,3 +59,44 @@ def test_limpar_preserva_audio_antigo_sem_nota():
 
         assert audio.exists()
         assert apagados == []
+
+
+def test_limpar_remove_previews_locais_de_evento_com_audio_retido():
+    with tempfile.TemporaryDirectory() as tmp:
+        event = _criar_evento(Path(tmp), "2020_01_01_10_00_velho", 40)
+        notes = event / "notas"
+        notes.mkdir()
+        (notes / f"{event.name}.md").write_text("notas")
+        previews = event / "transcricoes" / "_tmp" / "revisao_falantes"
+        previews.mkdir(parents=True)
+        clip = previews / "SPEAKER_00.wav"
+        clip.write_bytes(b"voice")
+
+        limpar_audios_antigos(tmp, dias=30)
+
+        assert not (event / "audio").exists()
+        assert not clip.exists()
+        assert not previews.exists()
+
+
+def test_limpar_desvincula_preview_simbolico_sem_apagar_destino_externo():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        event = _criar_evento(root, "2020_01_01_10_00_velho", 40)
+        notes = event / "notas"
+        notes.mkdir()
+        (notes / f"{event.name}.md").write_text("notas")
+        temporary = event / "transcricoes" / "_tmp"
+        temporary.mkdir(parents=True)
+        external = root / "outside"
+        external.mkdir()
+        clip = external / "voice.wav"
+        clip.write_bytes(b"private audio")
+        (temporary / "revisao_falantes").symlink_to(
+            external, target_is_directory=True
+        )
+
+        limpar_audios_antigos(tmp, dias=30)
+
+        assert clip.read_bytes() == b"private audio"
+        assert not (temporary / "revisao_falantes").exists()

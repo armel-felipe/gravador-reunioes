@@ -346,11 +346,15 @@ Run: `.venv/bin/python -m pytest scripts/ server/ native_host/ -v`
 
 Expected: all tests PASS, with only explicitly skipped tests skipped.
 
-**Execution result:** 145 passed, 1 skipped, 1 pre-existing failure:
+**Execution result:** 168 passed, 1 skipped, 1 pre-existing failure:
 `scripts/test_mapear_microfone.py::test_mapear_evento_erro_do_ffmpeg_degrada_sem_levantar`
 (expects `erro:CalledProcessError`, receives `erro:RuntimeError`). The same
 failure was reproduced in the baseline before feature changes; left unchanged
 as outside this feature's scope, with user approval to proceed.
+
+Additional final checks: focused speaker-review/processing/notes/cleanup suite
+→ 138 passed, 1 skipped; Node extension suite → 14 passed; explicit launchd
+one-shot integration → 1 passed.
 
 Run: `node --test extension/*.test.js`
 

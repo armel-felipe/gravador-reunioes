@@ -280,6 +280,20 @@ def test_par_com_evidencia_insuficiente_nao_e_candidato_a_fusao():
     assert candidatos[0]["automaticamente_elegivel"] is False
 
 
+def test_um_segmento_de_um_lado_nao_evidencia_multipla():
+    from fundir import pontuar_pares_por_evidencia
+
+    candidatos = pontuar_pares_por_evidencia({
+        "A": [np.array([1.0, 0.0])],
+        "B": [np.array([1.0, 0.0]), np.array([1.0, 0.0])],
+    })
+
+    assert candidatos[0]["evidencias"] == 2
+    assert candidatos[0]["segmentos_esquerda"] == 1
+    assert candidatos[0]["segmentos_direita"] == 2
+    assert candidatos[0]["automaticamente_elegivel"] is False
+
+
 def test_absorcao_fragmento_nao_funde_com_evidencia_de_um_unico_trecho():
     from fundir import absorver_fragmentos
 
@@ -306,6 +320,53 @@ def test_absorcao_fragmento_nao_funde_com_evidencia_de_um_unico_trecho():
         and decision["motivo"] == "evidencia_insuficiente"
         for decision in decisions
     )
+
+
+def test_absorcao_fragmento_rejeita_produto_cartesiano_de_um_segmento():
+    from fundir import absorver_fragmentos
+
+    por_speaker = {
+        "A": [{"start": 0.0, "end": 120.0, "speaker": "A"}],
+        "B": [{"start": 120.0, "end": 125.0, "speaker": "B"}],
+    }
+    result, decisions = absorver_fragmentos(
+        {"A": _vetor("x"), "B": _vetor("x")},
+        por_speaker,
+        fundidos={"A": "A", "B": "B"},
+        evidence_pairs={
+            ("A", "B"): {
+                "similaridade": 1.0,
+                "evidencias": 2,
+                "segmentos_esquerda": 1,
+                "segmentos_direita": 2,
+            },
+        },
+    )
+
+    assert result["B"] == "B"
+    assert any(decision.get("motivo") == "evidencia_insuficiente" for decision in decisions)
+
+
+def test_candidatos_de_fusao_usam_rotulos_finais_e_omitem_pares_fundidos():
+    from fundir import _mapear_candidatos_para_rotulos_finais
+
+    diarizacao = [
+        {"start": 0.0, "end": 5.0, "speaker": "raw-00"},
+        {"start": 6.0, "end": 10.0, "speaker": "raw-01"},
+        {"start": 11.0, "end": 12.0, "speaker": "raw-02"},
+    ]
+    fundidos = {"raw-00": "raw-00", "raw-01": "raw-00", "raw-02": "raw-02"}
+    candidatos = [
+        {"speakers": ["raw-00", "raw-01"], "similaridade": 1.0, "evidencias": 4},
+        {"speakers": ["raw-00", "raw-02"], "similaridade": 0.91, "evidencias": 3},
+    ]
+
+    resultado = _mapear_candidatos_para_rotulos_finais(
+        candidatos, diarizacao, fundidos
+    )
+
+    assert len(resultado) == 1
+    assert resultado[0]["speakers"] == ["SPEAKER_00", "SPEAKER_01"]
 
 
 def _vetor(orientacao: str) -> np.ndarray:

@@ -468,8 +468,12 @@ def montar_secao_participantes(
 
 
 def inserir_secao_participantes(notas: str, secao: str) -> str:
-    if re.search(r"^## Participantes\s*$", notas, flags=re.MULTILINE):
-        return notas
+    participantes = re.compile(
+        r"^## Participantes[ \t]*\n.*?(?=^## |\Z)",
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if participantes.search(notas):
+        return participantes.sub(f"{secao}\n\n", notas, count=1)
 
     titulo = re.search(r"^# [^\n]+$", notas, flags=re.MULTILINE)
     if not titulo:
@@ -492,14 +496,46 @@ def main(nome_base: str, model_override: str = None):
     paths = audio_paths(nome_base)
     transcricao = paths["transcricao_md"].read_text(encoding="utf-8")
     review_path = paths.get("speaker_review_json")
-    confirmed_map = None
-    if review_path is not None and review_path.is_file():
-        review = json.loads(review_path.read_text(encoding="utf-8"))
-        if review.get("status") != "confirmed":
-            raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
-        confirmed_map = review.get("confirmed_map")
-        if not isinstance(confirmed_map, dict):
-            raise RuntimeError("o mapa confirmado de falantes está inválido")
+    if review_path is None or not review_path.is_file():
+        raise RuntimeError("é necessária uma revisão confirmada dos falantes")
+    try:
+        review_status = json.loads(review_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("manifesto de revisão dos falantes inválido ou ausente") from error
+    if not isinstance(review_status, dict) or review_status.get("status") != "confirmed":
+        raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
+    diarizacao_path = paths.get("diarizacao_fundida_json")
+    if diarizacao_path is None or not diarizacao_path.is_file():
+        diarizacao_path = paths.get("diarizacao_json")
+    if diarizacao_path is None or not diarizacao_path.is_file():
+        raise RuntimeError("a diarização necessária para validar a revisão está ausente")
+    try:
+        diarizacao = json.loads(diarizacao_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("a diarização necessária para validar a revisão está inválida") from error
+    if not isinstance(diarizacao, list) or any(
+        not isinstance(segment, dict)
+        or not isinstance(segment.get("speaker"), str)
+        or not segment["speaker"]
+        for segment in diarizacao
+    ):
+        raise RuntimeError("a diarização necessária para validar a revisão está inválida")
+    speaker_ids = {segment["speaker"] for segment in diarizacao}
+    from revisao_falantes import carregar_mapa_confirmado
+
+    confirmed_map = carregar_mapa_confirmado(
+        review_path, speaker_ids, source_diarization_path=diarizacao_path
+    )
+    transcript_speakers = {
+        speaker_id for label in re.findall(
+            r"^\*\*\[[^\]]+\]\s+(.+?):\*\*",
+            transcricao,
+            flags=re.MULTILINE,
+        )
+        if (speaker_id := _speaker_bruto(label.strip())) is not None
+    }
+    if not transcript_speakers.issubset(confirmed_map):
+        raise RuntimeError("a transcrição contém falantes fora da revisão confirmada")
     texto = gerar_notas_map_reduce(
         cfg, transcricao, checkpoint_dir=paths["transcricao_md"].parent / "_tmp"
     )

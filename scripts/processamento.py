@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import re
 import shlex
@@ -247,9 +248,11 @@ def _launch_job_locked(project_root: Path, job_id: str, command_runner) -> dict:
     # of the virtual environment and could lose installed pipeline packages.
     python = Path(sys.executable).absolute()
     shell_command = (
-        f"cd {shlex.quote(str(project_root))} && exec {shlex.quote(str(python))} "
+        f"cd {shlex.quote(str(project_root))} && {shlex.quote(str(python))} "
         f"{shlex.quote(str(worker))} run --job-id {shlex.quote(job_id)} "
-        f">> {shlex.quote(str(log_path))} 2>&1"
+        f">> {shlex.quote(str(log_path))} 2>&1; worker_status=$?; "
+        f"/bin/launchctl remove {shlex.quote(label)} >/dev/null 2>&1; "
+        f"exit \"$worker_status\""
     )
     job["launch_label"] = label
     job["status"] = "queued"
@@ -279,7 +282,22 @@ def validate_stage_output(stage: str, output: Path) -> bool:
             data = json.loads(output.read_text(encoding="utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return False
-        return isinstance(data, list) and bool(data)
+        if not isinstance(data, list) or not data:
+            return False
+        if stage == "fundir":
+            audit_path = output.with_name(
+                output.name.replace("_diarizacao_fundida.json", "_fusao.json")
+            )
+            try:
+                audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                return False
+            return (
+                isinstance(audit, dict)
+                and audit.get("schema_version") == 2
+                and isinstance(audit.get("candidatos"), list)
+            )
+        return True
     if stage == "mapear":
         try:
             data = json.loads(output.read_text(encoding="utf-8"))
@@ -291,12 +309,34 @@ def validate_stage_output(stage: str, output: Path) -> bool:
             data = json.loads(output.read_text(encoding="utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             return False
-        return (
-            isinstance(data, dict)
-            and data.get("status") in {"awaiting_confirmation", "confirmed"}
-            and isinstance(data.get("speakers"), list)
-            and bool(data["speakers"])
-        )
+        if (
+            not isinstance(data, dict)
+            or data.get("status") not in {"awaiting_confirmation", "confirmed"}
+            or not isinstance(data.get("speakers"), list)
+            or not data["speakers"]
+            or any(
+                not isinstance(speaker, dict)
+                or not isinstance(speaker.get("speaker"), str)
+                or not speaker["speaker"]
+                for speaker in data["speakers"]
+            )
+        ):
+            return False
+        ids = [speaker["speaker"] for speaker in data["speakers"]]
+        if len(ids) != len(set(ids)):
+            return False
+        if data.get("status") == "confirmed":
+            from revisao_falantes import validar_mapa_confirmado
+
+            try:
+                validar_mapa_confirmado(
+                    data.get("confirmed_map"),
+                    set(ids),
+                    data.get("participants"),
+                )
+            except (TypeError, ValueError):
+                return False
+        return True
     if stage in {"alinhar", "notas"}:
         return bool(output.read_text(encoding="utf-8").strip())
     raise ValueError(f"etapa desconhecida: {stage}")
@@ -360,6 +400,88 @@ def _desatualizado(project_root: Path, event: str, stage: str, output: Path) -> 
     return output.stat().st_mtime < mapa.stat().st_mtime
 
 
+def _source_diarization_sha256(project_root: Path, event: str) -> Optional[str]:
+    path = stage_output_path(project_root, event, "fundir")
+    if not path.is_file():
+        path = stage_output_path(project_root, event, "diarizar")
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _review_matches_job(project_root: Path, job: dict, event: str, output: Path) -> bool:
+    try:
+        manifest = json.loads(output.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not (
+        isinstance(manifest, dict)
+        and manifest.get("job_id") == job.get("job_id")
+        and manifest.get("participants") == job.get("participants_by_event", {}).get(event)
+        and manifest.get("source_diarization_sha256")
+        == _source_diarization_sha256(project_root, event)
+    ):
+        return False
+    diarization_path = stage_output_path(project_root, event, "fundir")
+    try:
+        diarizacao = json.loads(diarization_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(diarizacao, list) or any(
+        not isinstance(segment, dict)
+        or not isinstance(segment.get("speaker"), str)
+        or not segment["speaker"]
+        for segment in diarizacao
+    ):
+        return False
+    ids = {segment["speaker"] for segment in diarizacao}
+    entries = manifest.get("speakers")
+    if (
+        not isinstance(entries, list)
+        or any(
+            not isinstance(speaker, dict)
+            or not isinstance(speaker.get("speaker"), str)
+            or not speaker["speaker"]
+            for speaker in entries
+        )
+    ):
+        return False
+    manifest_ids = [speaker["speaker"] for speaker in entries]
+    if len(manifest_ids) != len(set(manifest_ids)) or set(manifest_ids) != ids:
+        return False
+    if manifest.get("status") == "confirmed":
+        from revisao_falantes import validar_mapa_confirmado
+
+        try:
+            validar_mapa_confirmado(
+                manifest.get("confirmed_map"),
+                ids,
+                manifest.get("participants"),
+            )
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
+def _remove_review_clips(project_root: Path, event: str) -> None:
+    material_root = _material_root(project_root).resolve()
+    event_dir = material_root / validate_event_name(event)
+    if event_dir.is_symlink():
+        raise ValueError("diretório do evento não pode ser um link simbólico")
+    resolved_event = event_dir.resolve()
+    if not resolved_event.is_relative_to(material_root):
+        raise ValueError("diretório do evento fora da pasta de material")
+    review_dir = event_dir / "transcricoes" / "_tmp" / "revisao_falantes"
+    if review_dir.is_symlink():
+        review_dir.unlink()
+        return
+    if not review_dir.exists():
+        return
+    if not review_dir.resolve().is_relative_to(resolved_event):
+        raise ValueError("diretório de revisão fora do evento")
+    shutil.rmtree(review_dir)
+
+
 def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> dict:
     project_root = Path(project_root).resolve()
     job = load_job(project_root, job_id)
@@ -379,9 +501,12 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
 
                 for stage in STAGES:
                     output = stage_output_path(project_root, event, stage)
-                    if validate_stage_output(stage, output) and not _desatualizado(
+                    reusable = validate_stage_output(stage, output) and not _desatualizado(
                         project_root, event, stage, output
-                    ):
+                    )
+                    if stage == "revisar_falantes" and reusable:
+                        reusable = _review_matches_job(project_root, job, event, output)
+                    if reusable:
                         if stage not in state["completed_stages"]:
                             state["completed_stages"].append(stage)
                         state["current_stage"] = stage
@@ -401,6 +526,8 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
                         command.extend([
                             "--participants-json",
                             json.dumps(job["participants_by_event"][event], ensure_ascii=False),
+                            "--job-id",
+                            job["job_id"],
                         ])
                     completed = command_runner(
                         command,
@@ -428,8 +555,7 @@ def run_job(project_root: Path, job_id: str, command_runner=subprocess.run) -> d
                 state["current_stage"] = None
                 state["finished_at"] = _now()
                 state["error"] = None
-                review_dir = _material_root(project_root) / event / "transcricoes" / "_tmp" / "revisao_falantes"
-                shutil.rmtree(review_dir, ignore_errors=True)
+                _remove_review_clips(project_root, event)
                 _save_event_state(project_root, job, event, state)
         except Exception as error:
             state["status"] = "failed"
@@ -457,53 +583,88 @@ def _pause_for_speaker_review(
     state["speaker_review_path"] = str(output)
     state["finished_at"] = None
     state["error"] = None
-    _save_event_state(project_root, job, event, state)
     job["status"] = "awaiting_speaker_review"
     job["finished_at"] = None
     job["error"] = None
-    save_job(project_root, job)
+    _save_event_state(project_root, job, event, state)
     return job
 
 
 def confirm_speaker_review(
     project_root: Path, job_id: str, event: str, speaker_map: dict
 ) -> dict:
-    job = load_job(project_root, job_id)
-    if event not in job.get("events", []):
-        raise ValueError(f"evento não pertence ao job: {event}")
-    state = job["events_state"][event]
-    if state.get("status") != "awaiting_speaker_review":
-        raise ValueError("o job não está aguardando revisão de falantes")
-    manifest_path = stage_output_path(project_root, event, "revisar_falantes")
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("status") != "awaiting_confirmation":
-        raise ValueError("manifesto de revisão não aguarda confirmação")
-    from revisao_falantes import validar_mapa_confirmado
+    project_root = Path(project_root).resolve()
+    with event_lock(project_root, event):
+        job = load_job(project_root, job_id)
+        if event not in job.get("events", []):
+            raise ValueError(f"evento não pertence ao job: {event}")
+        state = job["events_state"][event]
+        manifest_path = stage_output_path(project_root, event, "revisar_falantes")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        interrupted_confirmation = (
+            state.get("status") == "awaiting_speaker_review"
+            and isinstance(manifest, dict)
+            and manifest.get("status") == "confirmed"
+        )
+        if (
+            state.get("status") != "awaiting_speaker_review"
+            or not isinstance(manifest, dict)
+            or manifest.get("status") not in {"awaiting_confirmation", "confirmed"}
+        ):
+            raise ValueError("o job não está aguardando revisão de falantes")
+        if (
+            manifest.get("job_id") != job.get("job_id")
+            or manifest.get("participants")
+            != job.get("participants_by_event", {}).get(event)
+            or manifest.get("source_diarization_sha256")
+            != _source_diarization_sha256(project_root, event)
+        ):
+            raise ValueError("manifesto de revisão não corresponde ao job e à diarização")
+        diarization_path = stage_output_path(project_root, event, "fundir")
+        diarizacao = json.loads(diarization_path.read_text(encoding="utf-8"))
+        if not isinstance(diarizacao, list) or any(
+            not isinstance(segment, dict)
+            or not isinstance(segment.get("speaker"), str)
+            or not segment["speaker"]
+            for segment in diarizacao
+        ):
+            raise ValueError("a diarização contém rótulos de falante inválidos")
+        speaker_ids = {segment["speaker"] for segment in diarizacao}
+        entries = manifest.get("speakers")
+        if not isinstance(entries, list) or any(
+            not isinstance(speaker, dict)
+            or not isinstance(speaker.get("speaker"), str)
+            or not speaker["speaker"]
+            for speaker in entries
+        ):
+            raise ValueError("manifesto contém rótulos de falante inválidos")
+        manifest_ids = [speaker["speaker"] for speaker in entries]
+        if len(manifest_ids) != len(set(manifest_ids)) or set(manifest_ids) != speaker_ids:
+            raise ValueError("manifesto não corresponde a todos os rótulos da diarização")
+        from revisao_falantes import validar_mapa_confirmado
 
-    speaker_ids = {
-        speaker["speaker"]
-        for speaker in manifest.get("speakers", [])
-        if isinstance(speaker, dict) and isinstance(speaker.get("speaker"), str)
-    }
-    confirmed = validar_mapa_confirmado(
-        speaker_map,
-        speaker_ids,
-        job["participants_by_event"][event],
-    )
-    for stage in ("alinhar", "notas"):
-        stage_output_path(project_root, event, stage).unlink(missing_ok=True)
-    manifest["confirmed_map"] = confirmed
-    manifest["status"] = "confirmed"
-    _atomic_write_json(manifest_path, manifest)
-    state["status"] = "queued"
-    state["error"] = None
-    state["finished_at"] = None
-    job["status"] = "queued"
-    job["finished_at"] = None
-    job["error"] = None
-    save_job(project_root, job)
-    _atomic_write_json(event_state_path(project_root, event), state)
-    return job
+        confirmed = validar_mapa_confirmado(
+            speaker_map,
+            speaker_ids,
+            job["participants_by_event"][event],
+        )
+        if manifest.get("status") == "confirmed":
+            if manifest.get("confirmed_map") != confirmed or not interrupted_confirmation:
+                raise ValueError("este manifesto já foi confirmado com outro estado")
+        manifest["confirmed_map"] = confirmed
+        manifest["status"] = "confirmed"
+        _atomic_write_json(manifest_path, manifest)
+        for stage in ("alinhar", "notas"):
+            stage_output_path(project_root, event, stage).unlink(missing_ok=True)
+        state["status"] = "queued"
+        state["error"] = None
+        state["finished_at"] = None
+        job["status"] = "queued"
+        job["finished_at"] = None
+        job["error"] = None
+        save_job(project_root, job)
+        _atomic_write_json(event_state_path(project_root, event), state)
+        return job
 
 
 @contextmanager

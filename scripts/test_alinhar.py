@@ -54,3 +54,35 @@ def test_rotulo_exibicao_aplica_somente_mapa_confirmado():
     assert rotulo_exibicao("SPEAKER_02", mic_match, confirmed) == "Voz incidental (SPEAKER_02)"
     assert rotulo_exibicao("SPEAKER_03", mic_match, confirmed) == "SPEAKER_03"
     assert rotulo_exibicao("SPEAKER_04", mic_match, {}) == "SPEAKER_04"
+
+
+def test_alinhar_entrypoint_recusa_execucao_sem_revisao_confirmada(tmp_path, monkeypatch):
+    import importlib.util
+    import json
+    import pytest
+
+    script_path = Path(__file__).parent / "03_alinhar.py"
+    spec = importlib.util.spec_from_file_location("stage_alinhar", script_path)
+    stage = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stage)
+    transcription = tmp_path / "transcricao.json"
+    transcription.write_text(json.dumps([{"start": 0, "end": 1, "text": "oi"}]))
+    diarization = tmp_path / "diarizacao.json"
+    diarization.write_text(json.dumps([{
+        "start": 0, "end": 1, "speaker": "SPEAKER_00",
+    }]))
+    paths = {
+        "transcricao_json": transcription,
+        "diarizacao_fundida_json": tmp_path / "missing-fused.json",
+        "diarizacao_json": diarization,
+        "mapa_voz_json": tmp_path / "mapa.json",
+        "speaker_review_json": tmp_path / "missing-review.json",
+        "transcricao_md": tmp_path / "transcricao.md",
+    }
+    monkeypatch.setattr(stage, "audio_paths", lambda _: paths)
+    monkeypatch.setattr(stage, "ler_mapa_voz", lambda _: {
+        "status": "matched", "mix_speaker": "SPEAKER_00",
+    })
+
+    with pytest.raises(RuntimeError, match="revisão confirmada"):
+        stage.main("evento")

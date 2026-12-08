@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import hashlib
 import re
+import uuid
 from pathlib import Path
 
 import torchaudio
@@ -13,23 +16,71 @@ def validar_mapa_confirmado(
 ) -> dict:
     if not isinstance(confirmed_map, dict) or set(confirmed_map) != set(speaker_ids):
         raise ValueError("o mapa confirmado deve incluir todos os rótulos")
+    if (
+        not isinstance(participants, list)
+        or not participants
+        or any(not isinstance(name, str) or not name.strip() for name in participants)
+    ):
+        raise ValueError("a lista de participantes é inválida")
     roster = set(participants)
     normalized = {}
     for speaker, entry in confirmed_map.items():
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or set(entry) != {"kind", "name"}:
             raise ValueError(f"classificação inválida para {speaker}")
         kind = entry.get("kind")
         name = entry.get("name")
+        if not isinstance(kind, str):
+            raise ValueError(f"classificação inválida para {speaker}")
         if kind == "participant":
             if not isinstance(name, str) or name not in roster:
                 raise ValueError(f"nome fora da lista de participantes para {speaker}")
-        elif kind in {"incidental", "unknown"}:
+        elif kind in ("incidental", "unknown"):
             if name is not None:
                 raise ValueError(f"nome deve ser nulo para {kind}")
         else:
             raise ValueError(f"classificação inválida para {speaker}")
         normalized[speaker] = {"kind": kind, "name": name}
     return normalized
+
+
+def carregar_mapa_confirmado(
+    review_path: Path,
+    speaker_ids: set[str],
+    source_diarization_path: Path = None,
+) -> dict:
+    try:
+        manifest = json.loads(Path(review_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError("manifesto de revisão dos falantes inválido ou ausente") from error
+    if not isinstance(manifest, dict) or manifest.get("status") != "confirmed":
+        raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
+    participants = manifest.get("participants")
+    speakers = manifest.get("speakers")
+    if not isinstance(participants, list) or not participants:
+        raise RuntimeError("o manifesto não contém a lista confirmada de participantes")
+    if not isinstance(speakers, list) or any(
+        not isinstance(entry, dict)
+        or not isinstance(entry.get("speaker"), str)
+        or not entry["speaker"]
+        for entry in speakers
+    ):
+        raise RuntimeError("o manifesto contém rótulos de falante inválidos")
+    manifest_ids = [entry["speaker"] for entry in speakers]
+    if len(manifest_ids) != len(set(manifest_ids)) or set(manifest_ids) != set(speaker_ids):
+        raise RuntimeError("os rótulos do manifesto não correspondem à diarização atual")
+    if source_diarization_path is not None:
+        try:
+            digest = hashlib.sha256(Path(source_diarization_path).read_bytes()).hexdigest()
+        except OSError as error:
+            raise RuntimeError("a diarização necessária para validar a revisão está ausente") from error
+        if manifest.get("source_diarization_sha256") != digest:
+            raise RuntimeError("a revisão não corresponde à diarização atual")
+    try:
+        return validar_mapa_confirmado(
+            manifest.get("confirmed_map"), speaker_ids, participants
+        )
+    except (TypeError, ValueError) as error:
+        raise RuntimeError("o mapa confirmado de falantes está inválido") from error
 
 
 def _safe_filename(speaker: str) -> str:
@@ -105,7 +156,10 @@ def montar_revisao_falantes(
 ) -> dict:
     """Write one representative clip per final speaker and return its manifest."""
     waveform, sample_rate = torchaudio.load(str(wav_path))
+    temporary_root = Path(output_dir).resolve()
     output_dir = Path(output_dir) / "revisao_falantes"
+    if not output_dir.resolve().is_relative_to(temporary_root):
+        raise ValueError("diretório de revisão fora do diretório temporário do evento")
     output_dir.mkdir(parents=True, exist_ok=True)
     grouped = _speaker_segments(diarizacao)
     speakers = []
@@ -138,7 +192,12 @@ def montar_revisao_falantes(
                 entry["reason"] = "sem_trecho_representativo"
             else:
                 path = output_dir / f"{_safe_filename(speaker)}.wav"
-                torchaudio.save(str(path), clip, sample_rate)
+                temporary_path = output_dir / f".{path.stem}.{uuid.uuid4().hex}.tmp.wav"
+                try:
+                    torchaudio.save(str(temporary_path), clip, sample_rate)
+                    temporary_path.replace(path)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
                 entry["clip"] = str(path.resolve())
         speakers.append(entry)
 

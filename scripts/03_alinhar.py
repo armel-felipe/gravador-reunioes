@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from alinhar import alinhar_falas, rotulo_exibicao
 from common import audio_paths, ler_mapa_voz
+from revisao_falantes import carregar_mapa_confirmado
 
 
 def main(nome_base: str):
@@ -20,13 +21,14 @@ def main(nome_base: str):
     with open(diarizacao_path, encoding="utf-8") as f:
         diarizacao = json.load(f)
     mapa = ler_mapa_voz(paths["mapa_voz_json"])
-    confirmed_map = None
     review_path = paths.get("speaker_review_json")
-    if review_path is not None and review_path.is_file():
-        review = json.loads(review_path.read_text(encoding="utf-8"))
-        if review.get("status") != "confirmed":
-            raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
-        confirmed_map = review.get("confirmed_map") or {}
+    if review_path is None or not review_path.is_file():
+        raise RuntimeError("é necessária uma revisão confirmada dos falantes")
+    confirmed_map = carregar_mapa_confirmado(
+        review_path,
+        {segment["speaker"] for segment in diarizacao},
+        source_diarization_path=diarizacao_path,
+    )
     falas = alinhar_falas(transcricao, diarizacao)
     linhas = []
     for f in falas:

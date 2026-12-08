@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import shlex
 import sys
@@ -52,6 +53,31 @@ def _create_job(project_root, events, model_override=None):
         participants_by_event={event: ["Participante"] for event in events},
         model_override=model_override,
     )
+
+
+def _write_review(project_root, event, job, status, speaker_ids, confirmed_map=None):
+    path = stage_output_path(project_root, event, "revisar_falantes")
+    diarization_path = stage_output_path(project_root, event, "fundir")
+    manifest = {
+        "status": status,
+        "job_id": job["job_id"],
+        "participants": job["participants_by_event"][event],
+        "source_diarization_sha256": hashlib.sha256(
+            diarization_path.read_bytes()
+        ).hexdigest(),
+        "speakers": [{"speaker": speaker} for speaker in speaker_ids],
+        "confirmed_map": confirmed_map,
+    }
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def _write_fusion_audit(project_root, event):
+    audit = stage_output_path(project_root, event, "fundir").with_name(
+        f"{event}_fusao.json"
+    )
+    audit.write_text('{"schema_version":2,"candidatos":[]}', encoding="utf-8")
+    return audit
 
 
 def test_create_job_persists_snapshot_and_model_override(tmp_path):
@@ -163,6 +189,9 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
         output.parent.mkdir(parents=True, exist_ok=True)
         if stage == "mapear":
             output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif stage == "fundir":
+            output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+            _write_fusion_audit(tmp_path, event)
         elif stage == "revisar_falantes":
             output.write_text(
                 '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
@@ -192,13 +221,17 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
     for stage in ("transcrever", "diarizar", "fundir"):
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text('[{"segment":1}]', encoding="utf-8")
+        output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    _write_fusion_audit(tmp_path, event)
     mapa = stage_output_path(tmp_path, event, "mapear")
     mapa.write_text('{"status": "unknown"}', encoding="utf-8")
-    review = stage_output_path(tmp_path, event, "revisar_falantes")
-    review.write_text(
-        '{"status":"confirmed","speakers":[{"speaker":"SPEAKER_00"}]}',
-        encoding="utf-8",
+    review = _write_review(
+        tmp_path,
+        event,
+        job,
+        "confirmed",
+        ["SPEAKER_00"],
+        {"SPEAKER_00": {"kind": "participant", "name": "Participante"}},
     )
     calls = []
     script_stage = {"03_alinhar.py": "alinhar", "04_notas.py": "notas"}
@@ -217,14 +250,63 @@ def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
     assert result["status"] == "completed"
 
 
+def test_novo_job_nao_reusa_revisao_confirmada_com_roster_de_outro_job(tmp_path):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+    job = create_job(tmp_path, [event], {event: ["Bruno"]})
+    for stage in ("transcrever", "diarizar"):
+        output = stage_output_path(tmp_path, event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    fused = stage_output_path(tmp_path, event, "fundir")
+    fused.write_text(
+        '[{"speaker":"SPEAKER_00"},{"speaker":"SPEAKER_01"}]',
+        encoding="utf-8",
+    )
+    _write_fusion_audit(tmp_path, event)
+    stage_output_path(tmp_path, event, "mapear").write_text(
+        '{"status":"unknown"}', encoding="utf-8"
+    )
+    review = stage_output_path(tmp_path, event, "revisar_falantes")
+    review.write_text(json.dumps({
+        "status": "confirmed",
+        "participants": ["Ana"],
+        "speakers": [{"speaker": "SPEAKER_00"}],
+        "confirmed_map": {
+            "SPEAKER_00": {"kind": "participant", "name": "Ana"},
+        },
+    }), encoding="utf-8")
+    calls = []
+
+    def fake_runner(command, **kwargs):
+        calls.append(Path(command[1]).name)
+        review.write_text(json.dumps({
+            "status": "awaiting_confirmation",
+            "participants": ["Bruno"],
+            "speakers": [{"speaker": "SPEAKER_00"}],
+        }), encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    result = run_job(tmp_path, job["job_id"], command_runner=fake_runner)
+
+    assert result["status"] == "awaiting_speaker_review"
+    assert calls == ["05_revisar_falantes.py"]
+
+
 def test_run_job_pauses_for_speaker_review(tmp_path):
     event = "2026_12_07_reuniao"
     project_with_event(tmp_path, event)
     job = _create_job(tmp_path, [event])
-    for stage in ("transcrever", "diarizar", "fundir"):
+    for stage in ("transcrever", "diarizar"):
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    fused = stage_output_path(tmp_path, event, "fundir")
+    fused.write_text(
+        '[{"speaker":"SPEAKER_00"},{"speaker":"SPEAKER_01"}]',
+        encoding="utf-8",
+    )
+    _write_fusion_audit(tmp_path, event)
     mapping = stage_output_path(tmp_path, event, "mapear")
     mapping.parent.mkdir(parents=True, exist_ok=True)
     mapping.write_text('{"status":"unknown"}', encoding="utf-8")
@@ -259,21 +341,24 @@ def test_run_job_pauses_for_speaker_review(tmp_path):
 def _paused_review_job(tmp_path, event="2026_12_07_reuniao"):
     project_with_event(tmp_path, event)
     job = _create_job(tmp_path, [event])
-    for stage in ("transcrever", "diarizar", "fundir"):
+    for stage in ("transcrever", "diarizar"):
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    stage_output_path(tmp_path, event, "fundir").write_text(
+        '[{"speaker":"SPEAKER_00"},{"speaker":"SPEAKER_01"}]',
+        encoding="utf-8",
+    )
+    _write_fusion_audit(tmp_path, event)
     mapping = stage_output_path(tmp_path, event, "mapear")
     mapping.parent.mkdir(parents=True, exist_ok=True)
     mapping.write_text('{"status":"unknown"}', encoding="utf-8")
-    manifest = stage_output_path(tmp_path, event, "revisar_falantes")
-    manifest.write_text(
-        json.dumps({
-            "status": "awaiting_confirmation",
-            "speakers": [{"speaker": "SPEAKER_00"}, {"speaker": "SPEAKER_01"}],
-            "confirmed_map": None,
-        }),
-        encoding="utf-8",
+    manifest = _write_review(
+        tmp_path,
+        event,
+        job,
+        "awaiting_confirmation",
+        ["SPEAKER_00", "SPEAKER_01"],
     )
     preview_dir = (
         tmp_path / "99_material" / event / "transcricoes" / "_tmp" / "revisao_falantes"
@@ -370,6 +455,115 @@ def test_resume_requires_map_and_valid_confirmation_runs_only_final_stages(tmp_p
     ).exists()
 
 
+def test_confirm_rejeita_manifesto_malformado_mesmo_com_mapa_vazio(tmp_path):
+    from processamento import confirm_speaker_review
+
+    event = "2026_12_07_reuniao"
+    job, manifest_path = _paused_review_job(tmp_path, event)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["speakers"] = [{}]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="rótulos de falante"):
+        confirm_speaker_review(tmp_path, job["job_id"], event, {})
+
+
+def test_confirm_retorna_idempotente_apos_manifesto_confirmado_e_job_pausado(tmp_path):
+    from processamento import confirm_speaker_review
+
+    event = "2026_12_07_reuniao"
+    job, manifest_path = _paused_review_job(tmp_path, event)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    speaker_map = {
+        "SPEAKER_00": {"kind": "participant", "name": "Participante"},
+        "SPEAKER_01": {"kind": "incidental", "name": None},
+    }
+    manifest["status"] = "confirmed"
+    manifest["confirmed_map"] = speaker_map
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    resumed = confirm_speaker_review(
+        tmp_path, job["job_id"], event, speaker_map
+    )
+
+    assert resumed["status"] == "queued"
+    assert resumed["events_state"][event]["status"] == "queued"
+
+
+def test_resume_repetido_aceita_mapa_ja_confirmado_no_job(tmp_path):
+    from processamento import confirm_speaker_review
+
+    event = "2026_12_07_reuniao"
+    job, _ = _paused_review_job(tmp_path, event)
+    speaker_map = {
+        "SPEAKER_00": {"kind": "participant", "name": "Participante"},
+        "SPEAKER_01": {"kind": "incidental", "name": None},
+    }
+    confirm_speaker_review(tmp_path, job["job_id"], event, speaker_map)
+    calls = []
+
+    code = processar_cli.main(
+        [
+            "resume",
+            "--job-id",
+            job["job_id"],
+            "--speaker-map-json",
+            json.dumps(speaker_map),
+        ],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    assert code == 0
+    assert sum(command[1] == "submit" for command in calls) == 1
+
+
+def test_falha_de_limpeza_de_preview_permanece_retryavel(tmp_path, monkeypatch):
+    import processamento
+    from processamento import confirm_speaker_review
+
+    event = "2026_12_07_reuniao"
+    job, _ = _paused_review_job(tmp_path, event)
+    confirm_speaker_review(tmp_path, job["job_id"], event, {
+        "SPEAKER_00": {"kind": "participant", "name": "Participante"},
+        "SPEAKER_01": {"kind": "incidental", "name": None},
+    })
+    preview_dir = (
+        tmp_path / "99_material" / event / "transcricoes" / "_tmp" / "revisao_falantes"
+    )
+    original_rmtree = processamento.shutil.rmtree
+
+    def fail_cleanup(path, *args, **kwargs):
+        if Path(path) == preview_dir:
+            if kwargs.get("ignore_errors"):
+                return None
+            raise OSError("injected cleanup failure")
+        return original_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(processamento.shutil, "rmtree", fail_cleanup)
+
+    def final_stages(command, **kwargs):
+        output = stage_output_path(
+            tmp_path,
+            event,
+            "alinhar" if Path(command[1]).name == "03_alinhar.py" else "notas",
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("# result\n", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    failed = run_job(tmp_path, job["job_id"], command_runner=final_stages)
+    assert failed["events_state"][event]["status"] == "failed"
+    assert preview_dir.exists()
+
+    monkeypatch.setattr(processamento.shutil, "rmtree", original_rmtree)
+    completed = run_job(tmp_path, job["job_id"], command_runner=final_stages)
+    assert completed["events_state"][event]["status"] == "completed"
+    assert not preview_dir.exists()
+
+
 def test_status_paused_job_keeps_review_artifact_path(tmp_path, capsys):
     event = "2026_12_07_reuniao"
     job, manifest = _paused_review_job(tmp_path, event)
@@ -424,10 +618,32 @@ def test_review_manifest_is_valid_stage_output_only_with_speakers(tmp_path):
     output.write_text('{"status":"awaiting_confirmation","speakers":[]}', encoding="utf-8")
     assert validate_stage_output("revisar_falantes", output) is False
     output.write_text(
+        '{"status":"awaiting_confirmation","speakers":[{}]}',
+        encoding="utf-8",
+    )
+    assert validate_stage_output("revisar_falantes", output) is False
+    output.write_text(
         '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
         encoding="utf-8",
     )
     assert validate_stage_output("revisar_falantes", output) is True
+
+
+def test_fusao_legada_sem_auditoria_de_evidencia_nao_e_reutilizavel(tmp_path):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+    output = stage_output_path(tmp_path, event, "fundir")
+    output.parent.mkdir(parents=True)
+    output.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    audit = output.with_name(f"{event}_fusao.json")
+
+    assert validate_stage_output("fundir", output) is False
+
+    audit.write_text(
+        '{"schema_version":2,"candidatos":[]}',
+        encoding="utf-8",
+    )
+    assert validate_stage_output("fundir", output) is True
 
 
 def test_stage_output_path_inclui_mapa_do_microfone(tmp_path):
@@ -460,16 +676,19 @@ def test_alinhar_desatualizado_pelo_mapa_e_refeito(tmp_path):
     for etapa in ("transcrever", "diarizar", "fundir"):
         saida = stage_output_path(tmp_path, evento, etapa)
         saida.parent.mkdir(parents=True, exist_ok=True)
-        saida.write_text('[{"segment": 1}]', encoding="utf-8")
+        saida.write_text('[{"speaker":"SPEAKER_00"}]', encoding="utf-8")
+    _write_fusion_audit(tmp_path, evento)
 
     mapa = stage_output_path(tmp_path, evento, "mapear")
     mapa.parent.mkdir(parents=True, exist_ok=True)
     mapa.write_text('{"status": "unknown"}', encoding="utf-8")
-    review = stage_output_path(tmp_path, evento, "revisar_falantes")
-    review.parent.mkdir(parents=True, exist_ok=True)
-    review.write_text(
-        '{"status":"confirmed","speakers":[{"speaker":"SPEAKER_00"}]}',
-        encoding="utf-8",
+    review = _write_review(
+        tmp_path,
+        evento,
+        job,
+        "confirmed",
+        ["SPEAKER_00"],
+        {"SPEAKER_00": {"kind": "participant", "name": "Participante"}},
     )
 
     transcricao = stage_output_path(tmp_path, evento, "alinhar")
@@ -530,6 +749,9 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
         output.parent.mkdir(parents=True, exist_ok=True)
         if stage == "mapear":
             output.write_text('{"status": "unknown"}', encoding="utf-8")
+        elif stage == "fundir":
+            output.write_text('[{"segment":1}]', encoding="utf-8")
+            _write_fusion_audit(tmp_path, event)
         elif stage == "revisar_falantes":
             output.write_text(
                 '{"status":"awaiting_confirmation","speakers":[{"speaker":"SPEAKER_00"}]}',
@@ -728,6 +950,22 @@ def test_cli_start_pending_requires_complete_participant_map(
     assert not list((tmp_path / "99_material/.processamento/jobs").glob("*.json"))
 
 
+def test_cli_batch_nao_aceita_participante_sem_chave_de_evento(tmp_path, monkeypatch, capsys):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    monkeypatch.setattr(processar_cli, "_pending_events", lambda _: [event])
+
+    code = processar_cli.main(
+        ["start", "--pendentes", "--participante", "Ana"],
+        project_root=tmp_path,
+        command_runner=lambda *_args, **_kwargs: None,
+    )
+
+    assert code == 1
+    assert "participantes-json" in capsys.readouterr().err
+    assert not list((tmp_path / "99_material/.processamento/jobs").glob("*.json"))
+
+
 def test_cli_status_reports_interrupted_job_without_known_job_id(tmp_path, monkeypatch, capsys):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
@@ -799,6 +1037,63 @@ def test_cli_resume_by_event_reuses_latest_retryable_job(tmp_path):
     assert sum(command[1] == "submit" for command in calls) == 1
 
 
+def test_resume_por_evento_prefere_job_aguardando_revisao_a_rejeitado(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    paused, _ = _paused_review_job(tmp_path, event)
+    rejected = _create_job(tmp_path, [event])
+    rejected["status"] = "rejected"
+    rejected["created_at"] = "9999-12-31T23:59:59+00:00"
+    save_job(tmp_path, rejected)
+    calls = []
+
+    code = processar_cli.main(
+        [
+            "resume",
+            "--evento",
+            event,
+            "--speaker-map-json",
+            json.dumps({
+                "SPEAKER_00": {"kind": "participant", "name": "Participante"},
+                "SPEAKER_01": {"kind": "incidental", "name": None},
+            }),
+        ],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    assert code == 0
+    assert get_job_status(tmp_path, paused["job_id"])["status"] == "queued"
+    assert get_job_status(tmp_path, rejected["job_id"])["status"] == "rejected"
+    assert sum(command[1] == "submit" for command in calls) == 1
+
+
+def test_cli_resume_migra_roster_ausente_em_job_legado(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job.pop("participants_by_event")
+    job["events_state"][event].pop("participants")
+    job["status"] = "interrupted"
+    save_job(tmp_path, job)
+    calls = []
+
+    code = processar_cli.main(
+        ["resume", "--job-id", job["job_id"], "--participante", "Ana"],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            calls.append(command) or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    saved = get_job_status(tmp_path, job["job_id"])
+    assert code == 0
+    assert saved["participants_by_event"] == {event: ["Ana"]}
+    assert saved["events_state"][event]["participants"] == ["Ana"]
+    assert sum(command[1] == "submit" for command in calls) == 1
+
+
 def test_event_log_redacts_tokens(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
@@ -866,8 +1161,9 @@ def test_launchctl_worker_survives_return_from_submit(tmp_path):
         "root = pathlib.Path(__file__).resolve().parent.parent\n"
         "job_id = sys.argv[sys.argv.index('--job-id') + 1]\n"
         "job = json.loads((root / '99_material/.processamento/jobs' / f'{job_id}.json').read_text())\n"
-        "time.sleep(2)\n"
-        "pathlib.Path(job['fixture_marker']).write_text('finished')\n",
+        "marker = pathlib.Path(job['fixture_marker'])\n"
+        "count = int(marker.read_text()) + 1 if marker.exists() else 1\n"
+        "marker.write_text(str(count))\n",
         encoding="utf-8",
     )
     job = _create_job(tmp_path, [event])
@@ -887,6 +1183,9 @@ def test_launchctl_worker_survives_return_from_submit(tmp_path):
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and not marker.exists():
             time.sleep(0.2)
-        assert marker.read_text(encoding="utf-8") == "finished"
+        deadline = time.monotonic() + 13
+        while time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert marker.read_text(encoding="utf-8") == "1"
     finally:
         subprocess.run(["/bin/launchctl", "remove", label], check=False, capture_output=True, text=True)

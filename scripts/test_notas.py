@@ -1,4 +1,6 @@
 import sys
+import json
+import hashlib
 from pathlib import Path
 
 import yaml
@@ -17,6 +19,28 @@ from notas import (
     montar_prompt_map,
     montar_prompt_reduce,
 )
+
+
+def _review_file(path, identities, diarization_path):
+    participants = sorted({
+        entry["name"] for entry in identities.values()
+        if entry["kind"] == "participant"
+    }) or ["Ana"]
+    diarization_path.write_text(json.dumps([
+        {"speaker": speaker, "start": 0, "end": 1}
+        for speaker in identities
+    ]), encoding="utf-8")
+    path.write_text(json.dumps({
+        "status": "confirmed",
+        "participants": participants,
+        "speakers": [{"speaker": speaker} for speaker in identities],
+        "confirmed_map": identities,
+        "source_diarization_sha256": hashlib.sha256(
+            diarization_path.read_bytes()
+        ).hexdigest(),
+    }), encoding="utf-8")
+    return path
+
 
 def test_montar_secao_participantes_usa_transcricao_mapeada_sem_duplicar():
     transcricao = (
@@ -153,6 +177,37 @@ def test_notas_recusam_job_que_ainda_aguarda_confirmacao(tmp_path, monkeypatch):
         main("evento")
 
 
+def test_notas_recusam_gerar_sem_manifesto_de_confirmacao(tmp_path, monkeypatch):
+    import pytest
+
+    transcription = tmp_path / "transcricao.md"
+    transcription.write_text(
+        "**[00:00:01] Felipe Armel (SPEAKER_00):** fala\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("notas.load_config", lambda: {})
+    monkeypatch.setattr(
+        "notas.audio_paths",
+        lambda _: {
+            "transcricao_md": transcription,
+            "notas_md": tmp_path / "notas.md",
+            "mapa_voz_json": tmp_path / "mapa.json",
+            "speaker_review_json": tmp_path / "missing-review.json",
+        },
+    )
+    monkeypatch.setattr(
+        "notas.ler_mapa_voz",
+        lambda _: {"status": "matched", "mix_speaker": "SPEAKER_00"},
+    )
+    monkeypatch.setattr(
+        "notas.gerar_notas_map_reduce",
+        lambda *_args, **_kwargs: pytest.fail("LLM não deve rodar sem revisão"),
+    )
+
+    with pytest.raises(RuntimeError, match="revisão confirmada"):
+        main("evento")
+
+
 def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
     notas_md = "# Notas — evento\n\n## Resumo executivo\n\nResumo.\n"
     secao = "## Participantes\n\n- Felipe Armel (microfone)"
@@ -161,6 +216,22 @@ def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
 
     assert resultado.startswith("# Notas — evento\n\n## Participantes\n")
     assert resultado.count("## Participantes") == 1
+    assert "## Resumo executivo" in resultado
+
+
+def test_inserir_secao_substitui_participantes_escritos_pelo_modelo():
+    notas_md = (
+        "# Notas — evento\n\n"
+        "## Participantes\n\n- Voz incidental\n\n"
+        "## Resumo executivo\n\nResumo.\n"
+    )
+    secao = "## Participantes\n\n- Ana (SPEAKER_00)"
+
+    resultado = notas.inserir_secao_participantes(notas_md, secao)
+
+    assert resultado.count("## Participantes") == 1
+    assert "- Ana (SPEAKER_00)" in resultado
+    assert "Voz incidental" not in resultado
     assert "## Resumo executivo" in resultado
 
 
@@ -614,6 +685,10 @@ def test_main_grava_tabela_renderizavel_mesmo_colada_no_texto(tmp_path, monkeypa
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
     mapa_path = tmp_path / "mapa.json"
+    diarizacao_path = tmp_path / "diarizacao.json"
+    review_path = _review_file(mapa_path.with_name("review.json"), {
+        "SPEAKER_01": {"kind": "participant", "name": "Ana"},
+    }, diarizacao_path)
     transcricao_path.write_text("**[00:00:00] SPEAKER_01:** fala\n", encoding="utf-8")
 
     monkeypatch.setattr("notas.load_config", lambda: {})
@@ -624,6 +699,8 @@ def test_main_grava_tabela_renderizavel_mesmo_colada_no_texto(tmp_path, monkeypa
             "transcricao_md": transcricao_path,
             "notas_md": notas_path,
             "mapa_voz_json": mapa_path,
+            "speaker_review_json": review_path,
+            "diarizacao_fundida_json": diarizacao_path,
         },
     )
     monkeypatch.setattr(
@@ -648,6 +725,10 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
     mapa_path = tmp_path / "mapa.json"
+    diarizacao_path = tmp_path / "diarizacao.json"
+    review_path = _review_file(
+        mapa_path.with_name("review.json"), {}, diarizacao_path
+    )
     transcricao_path.write_text("transcrição de teste", encoding="utf-8")
     cfg = {
         "llm": {
@@ -663,6 +744,8 @@ def test_main_model_override_only_changes_in_memory_config(tmp_path, monkeypatch
             "transcricao_md": transcricao_path,
             "notas_md": notas_path,
             "mapa_voz_json": mapa_path,
+            "speaker_review_json": review_path,
+            "diarizacao_fundida_json": diarizacao_path,
         },
     )
     modelos_usados = []
@@ -688,6 +771,11 @@ def test_main_monta_participantes_a_partir_da_transcricao(tmp_path, monkeypatch)
     transcricao_path = tmp_path / "transcricao.md"
     notas_path = tmp_path / "notas.md"
     mapa_path = tmp_path / "mapa.json"
+    diarizacao_path = tmp_path / "diarizacao.json"
+    review_path = _review_file(mapa_path.with_name("review.json"), {
+        "SPEAKER_00": {"kind": "participant", "name": "Felipe Armel"},
+        "SPEAKER_01": {"kind": "participant", "name": "Ana"},
+    }, diarizacao_path)
     transcricao_path.write_text(
         "**[00:00:00] Felipe Armel (SPEAKER_00):** fala\n"
         "**[00:00:05] SPEAKER_01:** fala\n",
@@ -703,6 +791,8 @@ def test_main_monta_participantes_a_partir_da_transcricao(tmp_path, monkeypatch)
             "transcricao_md": transcricao_path,
             "notas_md": notas_path,
             "mapa_voz_json": mapa_path,
+            "speaker_review_json": review_path,
+            "diarizacao_fundida_json": diarizacao_path,
         },
     )
     monkeypatch.setattr("notas.gerar_notas_map_reduce", lambda *a, **k: "## Resumo executivo\n\nResumo.")
@@ -711,7 +801,7 @@ def test_main_monta_participantes_a_partir_da_transcricao(tmp_path, monkeypatch)
 
     conteudo = notas_path.read_text(encoding="utf-8")
     assert conteudo.startswith("# Notas — evento\n\n## Participantes")
-    assert "- Felipe Armel (SPEAKER_00)\n- SPEAKER_01" in conteudo
+    assert "- Felipe Armel (SPEAKER_00)\n- Ana (SPEAKER_01)" in conteudo
     assert "(microfone)" not in conteudo
 
 

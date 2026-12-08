@@ -93,7 +93,12 @@ def fundir_por_similaridade_com_auditoria(
                 evidence_pairs.get(tuple(sorted((a, b))))
                 for a in esquerda for b in direita
             ]
-            if any(not pair or pair["evidencias"] < 2 for pair in pares):
+            if any(
+                not pair
+                or pair.get("segmentos_esquerda", 0) < 2
+                or pair.get("segmentos_direita", 0) < 2
+                for pair in pares
+            ):
                 return None
             return min(pair["similaridade"] for pair in pares)
         if any(
@@ -176,6 +181,41 @@ def re_rotular(diarizacao: list, fundidos: dict) -> list:
     ordem = sorted(tempo_por_rotulo, key=lambda r: -tempo_por_rotulo[r])
     mapa = {rotulo: f"SPEAKER_{i:02d}" for i, rotulo in enumerate(ordem)}
     return [dict(s, speaker=mapa[fundidos[s["speaker"]]]) for s in diarizacao]
+
+
+def _mapear_candidatos_para_rotulos_finais(
+    candidatos: list, diarizacao: list, fundidos: dict
+) -> list:
+    duracao_por_cluster = {}
+    for segmento in diarizacao:
+        representante = fundidos.get(segmento["speaker"], segmento["speaker"])
+        duracao_por_cluster[representante] = (
+            duracao_por_cluster.get(representante, 0.0)
+            + segmento["end"] - segmento["start"]
+        )
+    ordem = sorted(
+        duracao_por_cluster,
+        key=lambda rotulo: (-duracao_por_cluster[rotulo], rotulo),
+    )
+    rotulo_final = {
+        representante: f"SPEAKER_{index:02d}"
+        for index, representante in enumerate(ordem)
+    }
+    origem_para_final = {
+        origem: rotulo_final[representante]
+        for origem, representante in fundidos.items()
+        if representante in rotulo_final
+    }
+    resultado = []
+    for candidato in candidatos:
+        origens = candidato.get("speakers", [])
+        if len(origens) != 2 or any(origem not in origem_para_final for origem in origens):
+            continue
+        finais = [origem_para_final[origem] for origem in origens]
+        if finais[0] == finais[1]:
+            continue
+        resultado.append(dict(candidato, speakers=sorted(finais)))
+    return resultado
 
 
 MODELO_EMBEDDING = "pyannote/wespeaker-voxceleb-resnet34-LM"
@@ -311,7 +351,11 @@ def absorver_fragmentos(
                 for source in source_members:
                     for target in target_members:
                         pair = evidence_pairs.get(tuple(sorted((source, target))))
-                        if not pair or pair.get("evidencias", 0) < 2:
+                        if (
+                            not pair
+                            or pair.get("segmentos_esquerda", 0) < 2
+                            or pair.get("segmentos_direita", 0) < 2
+                        ):
                             evidencia_insuficiente.add(rotulo)
                             pair_scores = []
                             break
@@ -401,7 +445,13 @@ def pontuar_pares_por_evidencia(embeddings_por_speaker: dict) -> list:
                 "speakers": [left, right],
                 "similaridade": round(float(np.median(scores)), 4),
                 "evidencias": len(scores),
-                "automaticamente_elegivel": len(scores) >= 2,
+                "segmentos_esquerda": len(embeddings_por_speaker[left]),
+                "segmentos_direita": len(embeddings_por_speaker[right]),
+                "automaticamente_elegivel": (
+                    len(scores) >= 2
+                    and len(embeddings_por_speaker[left]) >= 2
+                    and len(embeddings_por_speaker[right]) >= 2
+                ),
             })
     return sorted(
         candidatos,
@@ -453,6 +503,9 @@ def fundir_por_embedding_com_auditoria(
             pair = evidence_pairs.get(tuple(sorted(decision["origens"])))
             if pair:
                 decision["evidencias"] = pair["evidencias"]
+    candidatos = _mapear_candidatos_para_rotulos_finais(
+        candidatos, diarizacao, fundidos
+    )
     return re_rotular(diarizacao, fundidos), decisoes_fusao, decisoes_fragmentos, candidatos
 
 
@@ -478,6 +531,7 @@ def montar_relatorio_fusao(antes, depois, limiar, limiar_fragmento,
         for speaker in decisao["origens"]
     })
     return {
+        "schema_version": 2,
         "speakers_antes": antes,
         "speakers_depois": depois,
         "limiar_fusao": limiar,

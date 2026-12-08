@@ -19,7 +19,9 @@ from processamento import (
     load_job,
     run_job,
     save_job,
+    stage_output_path,
     validate_model_override,
+    validate_participants,
 )
 
 
@@ -73,7 +75,29 @@ def _resume_job(project_root, job_id, command_runner, speaker_map=None, event=No
             raise ValueError("selecione com --evento o evento que aguarda revisão")
         job = confirm_speaker_review(project_root, job_id, selected_event, speaker_map)
     elif speaker_map is not None:
-        raise ValueError("o job não está aguardando revisão de falantes")
+        already_confirmed = []
+        for name in job.get("events", []):
+            state = job.get("events_state", {}).get(name, {})
+            if state.get("status") not in {
+                "queued", "running", "interrupted", "failed"
+            }:
+                continue
+            review_path = stage_output_path(project_root, name, "revisar_falantes")
+            try:
+                manifest = json.loads(review_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if (
+                isinstance(manifest, dict)
+                and manifest.get("status") == "confirmed"
+                and manifest.get("job_id") == job_id
+                and manifest.get("participants")
+                == job.get("participants_by_event", {}).get(name)
+                and manifest.get("confirmed_map") == speaker_map
+            ):
+                already_confirmed.append(name)
+        if len(already_confirmed) != 1:
+            raise ValueError("o job não está aguardando essa revisão de falantes")
     if was_awaiting_review:
         launched = launch_job(project_root, job_id, command_runner=command_runner)
         return {"job_id": job_id, "status": launched["status"], "events": job["events"]}
@@ -92,6 +116,44 @@ def _resume_job(project_root, job_id, command_runner, speaker_map=None, event=No
     save_job(project_root, job)
     launched = launch_job(project_root, job_id, command_runner=command_runner)
     return {"job_id": job_id, "status": launched["status"], "events": job["events"]}
+
+
+def _ensure_job_roster(project_root, job, single_names, participants_json):
+    events = job.get("events", [])
+    existing = job.get("participants_by_event")
+    if isinstance(existing, dict) and set(existing) == set(events):
+        try:
+            validated = {
+                name: validate_participants(existing[name])
+                for name in events
+            }
+        except (TypeError, ValueError):
+            validated = None
+        if validated is not None:
+            changed = False
+            for name in events:
+                state = job.setdefault("events_state", {}).setdefault(name, {})
+                if state.get("participants") != validated[name]:
+                    state["participants"] = validated[name].copy()
+                    changed = True
+            if job.get("participants_by_event") != validated:
+                job["participants_by_event"] = validated
+                changed = True
+            if changed:
+                save_job(project_root, job)
+            return job
+    participants = _participants_for_events(
+        events, single_names, participants_json
+    )
+    participants = {
+        name: validate_participants(participants[name])
+        for name in events
+    }
+    job["participants_by_event"] = participants
+    for name in events:
+        job["events_state"][name]["participants"] = participants[name].copy()
+    save_job(project_root, job)
+    return job
 
 
 def build_parser():
@@ -141,6 +203,8 @@ def main(argv=None, project_root=None, command_runner=None):
             if not events:
                 print(json.dumps({"status": "no_pending_events", "events": []}, ensure_ascii=False))
                 return 0
+            if args.pendentes and args.participante is not None:
+                raise ValueError("--pendentes exige --participantes-json com chaves por evento")
             participants_by_event = _participants_for_events(
                 events, args.participante, args.participantes_json
             )
@@ -163,21 +227,42 @@ def main(argv=None, project_root=None, command_runner=None):
         if args.action == "resume":
             speaker_map = _speaker_map_from_json(args.speaker_map_json)
             if args.job_id:
+                job = get_job_status(project_root, args.job_id)
+                job = _ensure_job_roster(
+                    project_root, job, args.participante, args.participantes_json
+                )
                 result = _resume_job(
                     project_root, args.job_id, command_runner,
                     speaker_map=speaker_map,
                 )
             elif args.evento:
+                candidates = [
+                    job for job in list_jobs(project_root)
+                    if args.evento in job.get("events", [])
+                ]
                 previous = next(
                     (
-                        job
-                        for job in list_jobs(project_root)
-                        if args.evento in job.get("events", [])
-                        and job.get("status") != "completed"
+                        job for job in candidates
+                        if job.get("events_state", {}).get(args.evento, {}).get("status")
+                        == "awaiting_speaker_review"
+                    ),
+                    None,
+                ) or next(
+                    (
+                        job for job in candidates
+                        if job.get("status") in {
+                            "queued", "running", "interrupted", "failed", "completed_with_errors"
+                        }
                     ),
                     None,
                 )
                 if previous:
+                    previous = _ensure_job_roster(
+                        project_root,
+                        previous,
+                        args.participante,
+                        args.participantes_json,
+                    )
                     result = _resume_job(
                         project_root, previous["job_id"], command_runner,
                         speaker_map=speaker_map,
@@ -197,6 +282,8 @@ def main(argv=None, project_root=None, command_runner=None):
                 if not events:
                     print(json.dumps({"status": "no_pending_events", "events": []}, ensure_ascii=False))
                     return 0
+                if args.participante is not None:
+                    raise ValueError("--pendentes exige --participantes-json com chaves por evento")
                 participants = _participants_for_events(
                     events, args.participante, args.participantes_json
                 )
