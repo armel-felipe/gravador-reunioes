@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from common import audio_paths
-from revisao_falantes import montar_revisao_falantes
+from common import audio_paths, ler_mapa_voz
+from revisao_falantes import aplicar_sugestao_microfone, montar_revisao_falantes
 
 
 def main(event: str, participants: list[str]) -> dict:
@@ -27,6 +27,10 @@ def main(event: str, participants: list[str]) -> dict:
         fusao,
         paths["wav"],
         paths["speaker_review_dir"].parent,
+    )
+    manifest = aplicar_sugestao_microfone(
+        manifest,
+        ler_mapa_voz(paths["mapa_voz_json"]),
     )
     paths["speaker_review_json"].parent.mkdir(parents=True, exist_ok=True)
     paths["speaker_review_json"].write_text(

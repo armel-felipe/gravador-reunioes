@@ -40,5 +40,17 @@ Quando o usuário pedir para processar uma gravação de reunião/aula capturada
 3. **Acompanhar e validar:**
    - Em resposta imediata ao start, diga que o job foi iniciado localmente, informe o `job_id` e o comando de status; não diga que a transcrição/notas já terminaram.
    - Quando o usuário voltar ou pedir status, leia o manifesto do job. Se estiver `queued`/`running`, informe o estágio atual; se estiver `interrupted`/`failed`, explique a falha e ofereça retomar.
+   - Se o job estiver `awaiting_speaker_review`, abra `events_state[event]["speaker_review_path"]` e apresente em uma única rodada cada rótulo, duração, trecho local, sugestões de duplicata em ordem de evidência e eventual sugestão de correspondência.
+   - Peça ao usuário para classificar todos os rótulos: associe cada voz a um nome do roster, use o mesmo nome para vários rótulos que forem duplicatas, ou marque como incidental/desconhecida. Não complete identidades pela ordem dos rótulos.
+   - Monte um objeto JSON completo com todos os rótulos, por exemplo:
+     ```json
+     {
+       "SPEAKER_00": {"kind": "participant", "name": "Nome 1"},
+       "SPEAKER_01": {"kind": "incidental", "name": null},
+       "SPEAKER_02": {"kind": "unknown", "name": null}
+     }
+     ```
+   - Só após a confirmação explícita retome com `.venv/bin/python scripts/07_processar.py resume --job-id <job_id> --speaker-map-json '<JSON>'` (ou `resume --evento <nome_base> --speaker-map-json '<JSON>'`). Sem resposta, mantenha o job pausado; não gere notas com nomes presumidos.
+   - Uma correspondência do microfone é apenas uma sugestão, nunca substitui a confirmação do usuário. Os trechos ficam no workspace local do evento; não os envie nem os use fora dele.
    - Só quando o estado for `completed`, valide os arquivos em `99_material/<nome_base>/transcricoes/` e `notas/`, abra as notas e entregue seus caminhos e resumo de 3–5 linhas.
    - Em lote, reporte os eventos concluídos e os que falharam; não marque o lote como totalmente concluído quando houver falhas.

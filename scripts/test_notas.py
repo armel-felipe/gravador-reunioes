@@ -97,6 +97,62 @@ def test_montar_secao_participantes_so_desconhecido_usa_fallback():
     )
 
 
+def test_secao_participantes_so_lista_pessoas_confirmadas_presentes_na_transcricao():
+    transcricao = (
+        "**[00:00:00] Ana (SPEAKER_00):** fala\n"
+        "**[00:00:01] Ana (SPEAKER_01):** rótulo duplicado\n"
+        "**[00:00:02] Voz incidental (SPEAKER_02):** vídeo\n"
+        "**[00:00:03] SPEAKER_03:** não confirmado"
+    )
+    confirmed = {
+        "SPEAKER_00": {"kind": "participant", "name": "Ana"},
+        "SPEAKER_01": {"kind": "participant", "name": "Ana"},
+        "SPEAKER_02": {"kind": "incidental", "name": None},
+        "SPEAKER_03": {"kind": "unknown", "name": None},
+        "SPEAKER_04": {"kind": "participant", "name": "Bruno"},
+    }
+
+    section = notas.montar_secao_participantes(
+        transcricao,
+        confirmed_map=confirmed,
+    )
+
+    assert section == "## Participantes\n\n- Ana (SPEAKER_00)"
+    assert "Voz incidental" not in section
+    assert "Bruno" not in section
+    assert "SPEAKER_03" not in section
+
+
+def test_notas_recusam_job_que_ainda_aguarda_confirmacao(tmp_path, monkeypatch):
+    import json
+    import pytest
+
+    transcription = tmp_path / "transcricao.md"
+    transcription.write_text("fala", encoding="utf-8")
+    review = tmp_path / "revisao.json"
+    review.write_text(
+        json.dumps({"status": "awaiting_confirmation"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("notas.load_config", lambda: {})
+    monkeypatch.setattr(
+        "notas.audio_paths",
+        lambda _: {
+            "transcricao_md": transcription,
+            "notas_md": tmp_path / "notas.md",
+            "mapa_voz_json": tmp_path / "mapa.json",
+            "speaker_review_json": review,
+        },
+    )
+    monkeypatch.setattr(
+        "notas.gerar_notas_map_reduce",
+        lambda *_args, **_kwargs: pytest.fail("LLM não deve ser chamado sem confirmação"),
+    )
+
+    with pytest.raises(RuntimeError, match="aguarda confirmação"):
+        main("evento")
+
+
 def test_inserir_secao_participantes_apos_titulo_sem_duplicar():
     notas_md = "# Notas — evento\n\n## Resumo executivo\n\nResumo.\n"
     secao = "## Participantes\n\n- Felipe Armel (microfone)"

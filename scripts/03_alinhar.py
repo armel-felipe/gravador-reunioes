@@ -20,11 +20,18 @@ def main(nome_base: str):
     with open(diarizacao_path, encoding="utf-8") as f:
         diarizacao = json.load(f)
     mapa = ler_mapa_voz(paths["mapa_voz_json"])
+    confirmed_map = None
+    review_path = paths.get("speaker_review_json")
+    if review_path is not None and review_path.is_file():
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        if review.get("status") != "confirmed":
+            raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
+        confirmed_map = review.get("confirmed_map") or {}
     falas = alinhar_falas(transcricao, diarizacao)
     linhas = []
     for f in falas:
         t = f"{int(f['start']//3600):02d}:{int(f['start']%3600//60):02d}:{int(f['start']%60):02d}"
-        rotulo = rotulo_exibicao(f["speaker"], mapa)
+        rotulo = rotulo_exibicao(f["speaker"], mapa, confirmed_map)
         linhas.append(f"**[{t}] {rotulo}:** {f['text']}")
     paths["transcricao_md"].parent.mkdir(parents=True, exist_ok=True)
     with open(paths["transcricao_md"], "w", encoding="utf-8") as f:

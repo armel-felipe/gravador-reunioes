@@ -1,4 +1,5 @@
 """Gera notas (resumo + plano de ação) via LLM local/cloud, com map-reduce."""
+import json
 import os
 import re
 import uuid
@@ -414,10 +415,15 @@ def _speaker_bruto(rotulo: str):
     mapeado = re.fullmatch(r"Felipe Armel \((SPEAKER_\d+)\)", rotulo)
     if mapeado:
         return mapeado.group(1)
+    mapeado = re.fullmatch(r".+ \((SPEAKER_\d+)\)", rotulo)
+    if mapeado:
+        return mapeado.group(1)
     return None
 
 
-def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
+def montar_secao_participantes(
+    transcricao: str, mapa_voz: dict = None, confirmed_map: dict = None
+) -> str:
     """Lista participantes a partir da transcrição já mapeada, sem linha fixa.
 
     O nome de Felipe vem do mapa do microfone; a existência do PCM não é
@@ -427,6 +433,7 @@ def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
 
     rotulos = []
     vistos = set()
+    vistos_nomes = set()
     for speaker in re.findall(
         r"^\*\*\[[^\]]+\]\s+(.+?):\*\*",
         transcricao,
@@ -437,6 +444,16 @@ def montar_secao_participantes(transcricao: str, mapa_voz: dict = None) -> str:
         if bruto is None or bruto in vistos:
             continue
         vistos.add(bruto)
+        if confirmed_map is not None:
+            identity = confirmed_map.get(bruto, {})
+            if identity.get("kind") != "participant":
+                continue
+            name = identity.get("name")
+            if name in vistos_nomes:
+                continue
+            vistos_nomes.add(name)
+            rotulos.append(f"{name} ({bruto})")
+            continue
         # Sem mapa não há como rederivar o nome; preserva o rótulo já mapeado
         # que a própria transcrição traz, em vez de rebaixá-lo para SPEAKER_XX.
         if mapa_voz is None and bruto != original:
@@ -474,10 +491,25 @@ def main(nome_base: str, model_override: str = None):
         profile["model"] = model_override
     paths = audio_paths(nome_base)
     transcricao = paths["transcricao_md"].read_text(encoding="utf-8")
-    texto = gerar_notas_map_reduce(cfg, transcricao, checkpoint_dir=paths["transcricao_md"].parent / "_tmp")
+    review_path = paths.get("speaker_review_json")
+    confirmed_map = None
+    if review_path is not None and review_path.is_file():
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+        if review.get("status") != "confirmed":
+            raise RuntimeError("a revisão dos falantes ainda aguarda confirmação")
+        confirmed_map = review.get("confirmed_map")
+        if not isinstance(confirmed_map, dict):
+            raise RuntimeError("o mapa confirmado de falantes está inválido")
+    texto = gerar_notas_map_reduce(
+        cfg, transcricao, checkpoint_dir=paths["transcricao_md"].parent / "_tmp"
+    )
     destino = paths["notas_md"]
-    mapa_voz = ler_mapa_voz(paths["mapa_voz_json"])
-    secao = montar_secao_participantes(transcricao, mapa_voz)
+    mapa_voz = ler_mapa_voz(paths["mapa_voz_json"]) if confirmed_map is None else None
+    secao = montar_secao_participantes(
+        transcricao,
+        mapa_voz,
+        confirmed_map=confirmed_map,
+    )
     documento = inserir_secao_participantes(f"# Notas — {nome_base}\n\n{texto}\n", secao)
     _write_notes_atomic(destino, normalizar_tabelas_markdown(documento))
     print(f"Notas → {destino}")

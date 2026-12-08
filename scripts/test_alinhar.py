@@ -36,3 +36,21 @@ def test_rotulo_exibicao_usa_nome_apenas_quando_mapa_confirma():
     assert rotulo_exibicao("SPEAKER_01", mapa) == "SPEAKER_01"
     assert rotulo_exibicao("SPEAKER_00", {"status": "unknown"}) == "SPEAKER_00"
     assert rotulo_exibicao("SPEAKER_00", None) == "SPEAKER_00"
+
+
+def test_rotulo_exibicao_aplica_somente_mapa_confirmado():
+    from alinhar import rotulo_exibicao
+
+    confirmed = {
+        "SPEAKER_00": {"kind": "participant", "name": "Ana"},
+        "SPEAKER_01": {"kind": "participant", "name": "Ana"},
+        "SPEAKER_02": {"kind": "incidental", "name": None},
+        "SPEAKER_03": {"kind": "unknown", "name": None},
+    }
+    mic_match = {"status": "matched", "mix_speaker": "SPEAKER_04"}
+
+    assert rotulo_exibicao("SPEAKER_00", mic_match, confirmed) == "Ana (SPEAKER_00)"
+    assert rotulo_exibicao("SPEAKER_01", mic_match, confirmed) == "Ana (SPEAKER_01)"
+    assert rotulo_exibicao("SPEAKER_02", mic_match, confirmed) == "Voz incidental (SPEAKER_02)"
+    assert rotulo_exibicao("SPEAKER_03", mic_match, confirmed) == "SPEAKER_03"
+    assert rotulo_exibicao("SPEAKER_04", mic_match, {}) == "SPEAKER_04"

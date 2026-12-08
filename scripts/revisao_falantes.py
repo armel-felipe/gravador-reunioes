@@ -75,6 +75,26 @@ def _candidate_merges(fusao: dict) -> list:
     )
 
 
+def aplicar_sugestao_microfone(manifest: dict, mapa_voz: dict) -> dict:
+    """Annotate the microphone match as a suggestion, never as confirmation."""
+    if not isinstance(mapa_voz, dict) or mapa_voz.get("status") != "matched":
+        return manifest
+    matched_speaker = mapa_voz.get("mix_speaker")
+    suggested_name = (
+        "Felipe Armel"
+        if "Felipe Armel" in manifest.get("participants", [])
+        else None
+    )
+    for entry in manifest.get("speakers", []):
+        if entry.get("speaker") != matched_speaker:
+            continue
+        entry["microphone_match"] = True
+        if suggested_name:
+            entry["suggested_name"] = suggested_name
+            entry["suggestion_reason"] = "mapa_microfone"
+    return manifest
+
+
 def montar_revisao_falantes(
     event: str,
     participants: list[str],
@@ -108,7 +128,11 @@ def montar_revisao_falantes(
         else:
             start, end = usable[0]
             start_sample = min(int(start * sample_rate), waveform.shape[-1])
-            end_sample = min(int(end * sample_rate), waveform.shape[-1])
+            end_sample = min(
+                int(end * sample_rate),
+                start_sample + sample_rate * 8,
+                waveform.shape[-1],
+            )
             clip = waveform[:, start_sample:end_sample]
             if clip.shape[-1] == 0:
                 entry["reason"] = "sem_trecho_representativo"

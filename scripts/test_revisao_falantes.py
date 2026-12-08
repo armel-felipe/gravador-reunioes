@@ -8,7 +8,11 @@ import torchaudio
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from revisao_falantes import montar_revisao_falantes, validar_mapa_confirmado
+from revisao_falantes import (
+    aplicar_sugestao_microfone,
+    montar_revisao_falantes,
+    validar_mapa_confirmado,
+)
 
 
 def test_monta_manifesto_com_trechos_locais_e_candidatos_ordenados(tmp_path):
@@ -69,3 +73,19 @@ def test_mapa_confirmado_exige_todos_os_rotulos():
             {"SPEAKER_00", "SPEAKER_01"},
             ["Ana"],
         )
+
+
+def test_match_do_microfone_e_apenas_sugestao_nao_confirmada():
+    manifest = {
+        "participants": ["Felipe Armel"],
+        "speakers": [{"speaker": "SPEAKER_00", "suggested_name": None}],
+    }
+
+    result = aplicar_sugestao_microfone(
+        manifest,
+        {"status": "matched", "mix_speaker": "SPEAKER_00"},
+    )
+
+    assert result["speakers"][0]["suggested_name"] == "Felipe Armel"
+    assert result["speakers"][0]["suggestion_reason"] == "mapa_microfone"
+    assert "confirmed_map" not in result

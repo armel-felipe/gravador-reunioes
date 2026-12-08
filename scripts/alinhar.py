@@ -17,8 +17,17 @@ def alinhar_falas(transcricao: list, diarizacao: list) -> list:
     return falas
 
 
-def rotulo_exibicao(speaker: str, mapa: dict = None) -> str:
-    """Mostra `Felipe Armel (SPEAKER_XX)` somente quando o mapa confirma o vínculo."""
+def rotulo_exibicao(
+    speaker: str, mapa: dict = None, confirmed_map: dict = None
+) -> str:
+    """Render only confirmed participant identities; keep incidental voices explicit."""
+    if confirmed_map is not None:
+        identity = confirmed_map.get(speaker, {})
+        if identity.get("kind") == "participant":
+            return f"{identity['name']} ({speaker})"
+        if identity.get("kind") == "incidental":
+            return f"Voz incidental ({speaker})"
+        return speaker
     if mapa and mapa.get("status") == "matched" and mapa.get("mix_speaker") == speaker:
         return f"Felipe Armel ({speaker})"
     return speaker
