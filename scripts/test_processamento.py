@@ -45,9 +45,18 @@ def project_with_event(tmp_path, name="2026_10_21_09_00_reuniao"):
     return tmp_path
 
 
+def _create_job(project_root, events, model_override=None):
+    return create_job(
+        project_root,
+        events,
+        participants_by_event={event: ["Participante"] for event in events},
+        model_override=model_override,
+    )
+
+
 def test_create_job_persists_snapshot_and_model_override(tmp_path):
     project_with_event(tmp_path)
-    job = create_job(
+    job = _create_job(
         tmp_path,
         ["2026_10_21_09_00_reuniao"],
         "gemma-4-26b-a4b-it-q4_k_m",
@@ -63,6 +72,36 @@ def test_create_job_persists_snapshot_and_model_override(tmp_path):
     assert saved["events_state"]["2026_10_21_09_00_reuniao"]["status"] == "queued"
 
 
+def test_create_job_persists_participants_per_event(tmp_path):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+
+    job = create_job(
+        tmp_path,
+        [event],
+        participants_by_event={event: ["Ana", "Bruno"]},
+    )
+
+    assert job["participants_by_event"] == {event: ["Ana", "Bruno"]}
+    assert job["events_state"][event]["participants"] == ["Ana", "Bruno"]
+
+
+@pytest.mark.parametrize(
+    "participants",
+    [[], [""], [" Ana", "Ana"], ["Ana", 3]],
+)
+def test_create_job_rejeita_roster_vazio_ou_invalido(tmp_path, participants):
+    event = "2026_12_07_reuniao"
+    project_with_event(tmp_path, event)
+
+    with pytest.raises(ValueError):
+        create_job(
+            tmp_path,
+            [event],
+            participants_by_event={event: participants},
+        )
+
+
 @pytest.mark.parametrize("name", ["../outside", "nested/event", "", ".", ".."])
 def test_event_names_cannot_escape_material_root(name):
     with pytest.raises(ValueError):
@@ -72,12 +111,12 @@ def test_event_names_cannot_escape_material_root(name):
 def test_create_job_rejects_empty_event_list(tmp_path):
     project_with_event(tmp_path)
     with pytest.raises(ValueError):
-        create_job(tmp_path, [])
+        _create_job(tmp_path, [])
 
 
 def test_get_job_status_reads_manifest_without_side_effects(tmp_path):
     project_with_event(tmp_path)
-    job = create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
     manifest_path = tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json"
     before = manifest_path.read_bytes()
 
@@ -105,7 +144,7 @@ def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):
 def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
     calls = []
     script_stage = {
         "01_transcrever.py": "transcrever",
@@ -141,7 +180,7 @@ def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):
 def test_run_job_skips_valid_outputs_when_resuming(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
     for stage in ("transcrever", "diarizar", "fundir"):
         output = stage_output_path(tmp_path, event, stage)
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +229,7 @@ def test_validate_stage_output_rejeita_mapa_sem_status(tmp_path):
 def test_alinhar_desatualizado_pelo_mapa_e_refeito(tmp_path):
     evento = "2026_11_25_10_00_reuniao"
     project_with_event(tmp_path, evento)
-    job = create_job(tmp_path, [evento])
+    job = _create_job(tmp_path, [evento])
 
     for etapa in ("transcrever", "diarizar", "fundir"):
         saida = stage_output_path(tmp_path, evento, etapa)
@@ -237,7 +276,7 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
     audio_dir = tmp_path / "99_material" / second / "audio"
     audio_dir.mkdir(parents=True)
     (audio_dir / f"{second}.wav").write_bytes(b"fixture")
-    job = create_job(tmp_path, [first, second])
+    job = _create_job(tmp_path, [first, second])
     calls = []
     script_stage = {
         "01_transcrever.py": "transcrever",
@@ -275,7 +314,7 @@ def test_run_job_continues_batch_after_event_failure(tmp_path):
 def test_run_job_removes_output_from_failed_stage_before_resume(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
 
     def failed_after_writing(command, **kwargs):
         output = stage_output_path(tmp_path, event, "transcrever")
@@ -293,7 +332,7 @@ def test_launch_job_submits_unique_launchd_job_and_returns_immediately(tmp_path)
     project_root = tmp_path / "project with space"
     project_root.mkdir()
     project_with_event(project_root)
-    job = create_job(project_root, ["2026_10_21_09_00_reuniao"])
+    job = _create_job(project_root, ["2026_10_21_09_00_reuniao"])
     calls = []
 
     def fake_runner(command, **kwargs):
@@ -317,7 +356,7 @@ def test_launch_job_submits_unique_launchd_job_and_returns_immediately(tmp_path)
 
 def test_launch_job_failure_is_recorded(tmp_path):
     project_with_event(tmp_path)
-    job = create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
 
     def failed_runner(command, **kwargs):
         return subprocess.CompletedProcess(command, 71, "", "launch failed")
@@ -330,7 +369,7 @@ def test_launch_job_failure_is_recorded(tmp_path):
 def test_launch_job_rejects_duplicate_active_event(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    first = create_job(tmp_path, [event])
+    first = _create_job(tmp_path, [event])
     calls = []
 
     def fake_runner(command, **kwargs):
@@ -340,7 +379,7 @@ def test_launch_job_rejects_duplicate_active_event(tmp_path):
         return subprocess.CompletedProcess(command, 0, "", "")
 
     launch_job(tmp_path, first["job_id"], command_runner=fake_runner)
-    second = create_job(tmp_path, [event])
+    second = _create_job(tmp_path, [event])
 
     with pytest.raises(JobAlreadyRunning):
         launch_job(tmp_path, second["job_id"], command_runner=fake_runner)
@@ -358,16 +397,37 @@ def test_cli_start_event_returns_job_id_without_waiting(tmp_path):
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    code = processar_cli.main(["start", "--evento", event], project_root=tmp_path, command_runner=fake_runner)
+    code = processar_cli.main(
+        ["start", "--evento", event, "--participante", "Ana", "--participante", "Bruno"],
+        project_root=tmp_path,
+        command_runner=fake_runner,
+    )
 
     assert code == 0
     assert len(calls) == 1
     assert calls[0][1] == "submit"
 
 
+def test_cli_start_event_requires_participants_before_creating_job(tmp_path, capsys):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    calls = []
+
+    code = processar_cli.main(
+        ["start", "--evento", event],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: calls.append(command),
+    )
+
+    assert code == 1
+    assert "participante" in capsys.readouterr().err
+    assert not list((tmp_path / "99_material/.processamento/jobs").glob("*.json"))
+    assert calls == []
+
+
 def test_cli_status_without_job_id_lists_jobs(tmp_path, capsys):
     project_with_event(tmp_path)
-    job = create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
     calls = []
 
     def fake_runner(command, **kwargs):
@@ -393,7 +453,16 @@ def test_cli_start_pending_snapshots_events_before_launch(tmp_path, monkeypatch)
         calls.append(command)
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    code = processar_cli.main(["start", "--pendentes"], project_root=tmp_path, command_runner=fake_runner)
+    code = processar_cli.main(
+        [
+            "start",
+            "--pendentes",
+            "--participantes-json",
+            json.dumps({event: ["Ana", "Bruno"]}),
+        ],
+        project_root=tmp_path,
+        command_runner=fake_runner,
+    )
 
     assert code == 0
     saved_jobs = list((tmp_path / "99_material/.processamento/jobs").glob("*.json"))
@@ -403,10 +472,28 @@ def test_cli_start_pending_snapshots_events_before_launch(tmp_path, monkeypatch)
     assert sum(command[1] == "submit" for command in calls) == 1
 
 
+@pytest.mark.parametrize("participant_json", [None, "{}"])
+def test_cli_start_pending_requires_complete_participant_map(
+    tmp_path, monkeypatch, capsys, participant_json
+):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    monkeypatch.setattr(processar_cli, "_pending_events", lambda _: [event])
+    args = ["start", "--pendentes"]
+    if participant_json is not None:
+        args.extend(["--participantes-json", participant_json])
+
+    code = processar_cli.main(args, project_root=tmp_path, command_runner=lambda *_args, **_kwargs: None)
+
+    assert code == 1
+    assert "participante" in capsys.readouterr().err
+    assert not list((tmp_path / "99_material/.processamento/jobs").glob("*.json"))
+
+
 def test_cli_status_reports_interrupted_job_without_known_job_id(tmp_path, monkeypatch, capsys):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
     job["status"] = "running"
     job["launch_label"] = f"com.armel.gravador-processamento.{job['job_id']}"
     from processamento import save_job
@@ -431,10 +518,10 @@ def test_cli_status_lists_active_jobs_before_recent_completed_jobs(tmp_path, cap
     second_audio = tmp_path / "99_material" / event_two / "audio"
     second_audio.mkdir(parents=True)
     (second_audio / f"{event_two}.wav").write_bytes(b"fixture")
-    active = create_job(tmp_path, [event_one])
+    active = _create_job(tmp_path, [event_one])
     active["status"] = "running"
     active["launch_label"] = f"com.armel.gravador-processamento.{active['job_id']}"
-    completed = create_job(tmp_path, [event_two])
+    completed = _create_job(tmp_path, [event_two])
     completed["status"] = "completed"
     from processamento import save_job
 
@@ -455,7 +542,7 @@ def test_cli_status_lists_active_jobs_before_recent_completed_jobs(tmp_path, cap
 def test_cli_resume_by_event_reuses_latest_retryable_job(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
     job["status"] = "failed"
     job["error"] = "falha anterior"
     from processamento import save_job
@@ -495,8 +582,8 @@ def test_event_log_redacts_tokens(tmp_path):
 def test_parallel_submissions_for_same_event_create_only_one_launchd_job(tmp_path):
     event = "2026_10_21_09_00_reuniao"
     project_with_event(tmp_path, event)
-    first = create_job(tmp_path, [event])
-    second = create_job(tmp_path, [event])
+    first = _create_job(tmp_path, [event])
+    second = _create_job(tmp_path, [event])
     active_labels = set()
     submitted_labels = []
     guard = threading.Lock()
@@ -545,7 +632,7 @@ def test_launchctl_worker_survives_return_from_submit(tmp_path):
         "pathlib.Path(job['fixture_marker']).write_text('finished')\n",
         encoding="utf-8",
     )
-    job = create_job(tmp_path, [event])
+    job = _create_job(tmp_path, [event])
     job["fixture_marker"] = str(marker)
     save_job(tmp_path, job)
     label = f"com.armel.gravador-processamento.{job['job_id']}"

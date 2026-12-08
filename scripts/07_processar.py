@@ -27,8 +27,13 @@ def _pending_events(project_root):
     return eventos_pendentes(str(_material_root(project_root)))
 
 
-def _submit(project_root, events, model_override, command_runner):
-    job = create_job(project_root, events, model_override=model_override)
+def _submit(project_root, events, participants_by_event, model_override, command_runner):
+    job = create_job(
+        project_root,
+        events,
+        participants_by_event=participants_by_event,
+        model_override=model_override,
+    )
     launched = launch_job(project_root, job["job_id"], command_runner=command_runner)
     return {"job_id": launched["job_id"], "status": launched["status"], "events": events}
 
@@ -80,6 +85,8 @@ def build_parser():
     start_target.add_argument("--evento")
     start_target.add_argument("--pendentes", action="store_true")
     start.add_argument("--modelo")
+    start.add_argument("--participante", action="append")
+    start.add_argument("--participantes-json")
 
     run = subparsers.add_parser("run", help=argparse.SUPPRESS)
     run.add_argument("--job-id", required=True)
@@ -92,6 +99,8 @@ def build_parser():
     resume_target.add_argument("--job-id")
     resume_target.add_argument("--evento")
     resume_target.add_argument("--pendentes", action="store_true")
+    resume.add_argument("--participante", action="append")
+    resume.add_argument("--participantes-json")
 
     return parser
 
@@ -113,7 +122,12 @@ def main(argv=None, project_root=None, command_runner=None):
             if not events:
                 print(json.dumps({"status": "no_pending_events", "events": []}, ensure_ascii=False))
                 return 0
-            result = _submit(project_root, events, model_override, command_runner)
+            participants_by_event = _participants_for_events(
+                events, args.participante, args.participantes_json
+            )
+            result = _submit(
+                project_root, events, participants_by_event, model_override, command_runner
+            )
             print(json.dumps(result, ensure_ascii=False))
             return 0
 
@@ -143,19 +157,43 @@ def main(argv=None, project_root=None, command_runner=None):
                 if previous:
                     result = _resume_job(project_root, previous["job_id"], command_runner)
                 else:
-                    result = _submit(project_root, [args.evento], None, command_runner)
+                    participants = _participants_for_events(
+                        [args.evento], args.participante, args.participantes_json
+                    )
+                    result = _submit(
+                        project_root, [args.evento], participants, None, command_runner
+                    )
             else:
-                events = [args.evento] if args.evento else _pending_events(project_root)
+                events = _pending_events(project_root)
                 if not events:
                     print(json.dumps({"status": "no_pending_events", "events": []}, ensure_ascii=False))
                     return 0
-                result = _submit(project_root, events, None, command_runner)
+                participants = _participants_for_events(
+                    events, args.participante, args.participantes_json
+                )
+                result = _submit(project_root, events, participants, None, command_runner)
             print(json.dumps(result, ensure_ascii=False))
             return 0
     except (FileNotFoundError, JobAlreadyRunning, ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
     return 2
+
+
+def _participants_for_events(events, single_names, participants_json):
+    if single_names is not None:
+        if len(events) != 1 or participants_json is not None:
+            raise ValueError("--participante só pode ser usado com um evento")
+        return {events[0]: single_names}
+    if not participants_json:
+        raise ValueError("informe participantes com --participante ou --participantes-json")
+    try:
+        participants = json.loads(participants_json)
+    except json.JSONDecodeError as error:
+        raise ValueError("--participantes-json deve conter um objeto JSON válido") from error
+    if not isinstance(participants, dict) or set(participants) != set(events):
+        raise ValueError("--participantes-json deve cobrir exatamente os eventos selecionados")
+    return participants
 
 
 if __name__ == "__main__":

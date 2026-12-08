@@ -22,15 +22,17 @@ Quando o usuário pedir para processar uma gravação de reunião/aula capturada
    - Se pediu "a última", liste os eventos `99_material/*/audio/*.wav` e use o mais recente (por mtime).
    - Se não houver áudio, avise e encerre.
 
-2. **Iniciar o processamento local desacoplado** (da raiz do projeto):
+2. **Confirmar participantes e iniciar o processamento local desacoplado** (da raiz do projeto):
+   - Antes de criar um job novo, peça os nomes de todas as pessoas que participaram da reunião. Não use o número de nomes como limite rígido de vozes: áudios de vídeos ou vozes incidentais podem aparecer separados.
    ```bash
-   .venv/bin/python scripts/07_processar.py start --evento <nome_base>
+   .venv/bin/python scripts/07_processar.py start --evento <nome_base> --participante "Nome 1" --participante "Nome 2"
    # ou para o conjunto pendente atual:
-   .venv/bin/python scripts/07_processar.py start --pendentes
+   .venv/bin/python scripts/07_processar.py start --pendentes --participantes-json '{"<evento_1>":["Nome 1","Nome 2"],"<evento_2>":["Nome 3"]}'
    ```
+   - Em `--pendentes`, obtenha um roster específico para cada evento selecionado. Se os nomes não forem conhecidos, pergunte; não inicie o job sem a lista.
    - A confirmação devolve o `job_id`; o comando não espera Whisper, pyannote ou o LLM terminarem. O worker local continua após o fim da chamada do chat ou o fechamento do OpenWork.
    - Para consultar o status numa conversa atual ou futura, rode `.venv/bin/python scripts/07_processar.py status` (sem job ID lista jobs recentes) ou acrescente `--job-id <job_id>`.
-   - Para retomar um job interrompido, use `resume --job-id <job_id>`, `resume --evento <nome_base>` ou `resume --pendentes`. Saídas válidas e checkpoints existentes são reutilizados.
+   - Para retomar um job interrompido, use `resume --job-id <job_id>`, `resume --evento <nome_base> --participante "Nome"` se for criar um job novo, ou `resume --pendentes --participantes-json '<mapa JSON>'`. Saídas válidas e checkpoints existentes são reutilizados.
    - Se o Mac dormir, o job pausa e continua quando o computador acordar. Não há cron nem agendamento recorrente.
    - O padrão de notas é o perfil `llm.active: llama-cpp` em `config.yaml`, com modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` no endpoint `http://100.87.71.48:18080/v1`.
    - Se o usuário pedir outro modelo para esta execução, inicie com `--modelo <ID-exato>`; o override fica no job e só altera a configuração em memória do subprocesso de notas. Nunca edite `config.yaml` para o job.

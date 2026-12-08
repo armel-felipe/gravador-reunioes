@@ -47,6 +47,20 @@ def validate_model_override(model: Optional[str]) -> Optional[str]:
     return model
 
 
+def validate_participants(participants: list[str]) -> list[str]:
+    if not isinstance(participants, list) or not participants:
+        raise ValueError("informe pelo menos um participante")
+    normalized = []
+    for participant in participants:
+        if not isinstance(participant, str) or not participant.strip():
+            raise ValueError("nome de participante inválido")
+        name = participant.strip()
+        if name in normalized:
+            raise ValueError("a lista de participantes contém duplicatas")
+        normalized.append(name)
+    return normalized
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -102,6 +116,7 @@ def _atomic_write_json(destination: Path, value: dict) -> None:
 def create_job(
     project_root: Path,
     events: list[str],
+    participants_by_event: dict[str, list[str]],
     model_override: Optional[str] = None,
 ) -> dict:
     model_override = validate_model_override(model_override)
@@ -110,6 +125,12 @@ def create_job(
     names = [validate_event_name(event) for event in events]
     if len(set(names)) != len(names):
         raise ValueError("a lista de eventos contém duplicatas")
+    if not isinstance(participants_by_event, dict) or set(participants_by_event) != set(names):
+        raise ValueError("informe participantes para cada evento selecionado")
+    participants = {
+        event: validate_participants(participants_by_event[event])
+        for event in names
+    }
     material_root = _material_root(project_root)
     for event in names:
         event_dir = material_root / event
@@ -122,6 +143,7 @@ def create_job(
     job = {
         "job_id": job_id,
         "events": names,
+        "participants_by_event": participants,
         "model_override": model_override,
         "status": "queued",
         "created_at": now,
@@ -129,6 +151,7 @@ def create_job(
         "events_state": {
             event: {
                 "status": "queued",
+                "participants": participants[event].copy(),
                 "current_stage": None,
                 "completed_stages": [],
                 "started_at": None,
