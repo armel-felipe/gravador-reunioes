@@ -93,6 +93,12 @@ múltiplos segmentos. A prioridade qualitativa é evitar confundir pessoas
 15%). Quando a evidência for ambígua, os rótulos permanecerão separados para
 revisão; não haverá fusão para satisfazer a contagem do roster.
 
+A configuração central explicitará o limiar conservador de fusão `0.85`, em
+coerência com o default da lógica de fusão. A absorção de fragmentos também
+usará esse limiar, salvo se testes demonstrarem a necessidade de parâmetro
+separado. Não haverá fallback silencioso para um limiar baixo quando a
+configuração estiver ausente.
+
 ### Validação isolada e promoção
 
 A instalação e os testes ocorrerão inicialmente em um ambiente Python 3.12
@@ -161,6 +167,8 @@ o job ou os artefatos existentes.
   microfone com as interfaces do pyannote 4.x.
 - Testes confirmam que evidência insuficiente não funde pessoas e que a
   quantidade de clusters não é limitada pelo roster.
+- `config.yaml` declara limiar conservador de fusão `0.85`; configuração ausente
+  usa o default conservador da lógica, sem fallback para `0.5`.
 - Um rótulo confirmado pelo usuário continua respeitado; a saída automática não
   introduz associação de nomes sem evidência ou confirmação.
 - A avaliação do Checkpoint Raltton roda em staging e preserva os materiais
