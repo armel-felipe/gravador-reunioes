@@ -92,6 +92,11 @@ class FakeElement {
   }
 
   getBoundingClientRect() {
+    if (this.style.display === "none") {
+      const left = Number.parseFloat(this.style.left) || 0;
+      const top = Number.parseFloat(this.style.top) || 0;
+      return { left, top, width: 0, height: 0, right: left, bottom: top };
+    }
     return {
       left: Number.parseFloat(this.style.left) || 0,
       top: Number.parseFloat(this.style.top) || 0,
@@ -134,8 +139,13 @@ function createToasterContext(savedPosition = undefined, options = {}) {
   };
   let messageListener;
   let now = options.now ?? 10_000;
-  let currentState = { recording: false, isRecordingTab: false };
+  let currentState = options.initialState || { recording: false, isRecordingTab: false };
   const storageWrites = [];
+  const sharedStorage = options.sharedStorage || { gravadorToasterPosition: savedPosition };
+  let storageReads = 0;
+  let storageSetAttempts = 0;
+  let pendingStateCallback = null;
+  let invalidRuntime = false;
   const sentMessages = [];
   const windowListeners = new Map();
   const window = {
@@ -143,6 +153,9 @@ function createToasterContext(savedPosition = undefined, options = {}) {
     innerHeight: options.innerHeight ?? 800,
     addEventListener(type, listener) {
       windowListeners.set(type, listener);
+    },
+    removeEventListener(type) {
+      windowListeners.delete(type);
     },
   };
   const chrome = {
@@ -153,8 +166,14 @@ function createToasterContext(savedPosition = undefined, options = {}) {
         },
       },
       sendMessage(message, callback) {
+        if (invalidRuntime) {
+          return Promise.reject(new Error("Extension context invalidated"));
+        }
         sentMessages.push(message);
-        if (message.type === "getState" && callback) callback(currentState);
+        if (message.type === "getState" && callback) {
+          if (options.deferState) pendingStateCallback = callback;
+          else callback(currentState);
+        }
         if (message.type === "stop") return Promise.resolve({ ok: true });
         return Promise.resolve(currentState);
       },
@@ -162,12 +181,15 @@ function createToasterContext(savedPosition = undefined, options = {}) {
     storage: {
       local: {
         async get(key) {
+          storageReads += 1;
           if (options.getRejects) throw new Error("storage unavailable");
-          return { [key]: savedPosition };
+          return { [key]: sharedStorage[key] };
         },
         async set(value) {
+          storageSetAttempts += 1;
           if (options.setRejects) throw new Error("storage unavailable");
           storageWrites.push(value);
+          Object.assign(sharedStorage, value);
         },
       },
     },
@@ -194,9 +216,17 @@ function createToasterContext(savedPosition = undefined, options = {}) {
     getMessageListener: () => messageListener,
     getNow: () => now,
     getWindowListener: (type) => windowListeners.get(type),
+    invalidateRuntime() { invalidRuntime = true; },
+    respondState(state) {
+      currentState = state;
+      pendingStateCallback?.(state);
+      pendingStateCallback = null;
+    },
     setNow(value) { now = value; },
     setState(value) { currentState = value; },
     storageWrites,
+    storageReads: () => storageReads,
+    storageSetAttempts: () => storageSetAttempts,
     sentMessages,
     window,
   };
@@ -242,16 +272,18 @@ test("moves only from the dedicated handle and persists after pointer release", 
     clientX: 410,
     clientY: 25,
     isPrimary: true,
+    isTrusted: true,
     pointerId: 7,
     preventDefault() { prevented = true; },
   });
   handle.dispatch("pointermove", {
     clientX: 510,
     clientY: 125,
+    isTrusted: true,
     pointerId: 7,
     preventDefault() {},
   });
-  handle.dispatch("pointerup", { pointerId: 7 });
+  handle.dispatch("pointerup", { isTrusted: true, pointerId: 7 });
   await flushPromises();
 
   assert.equal(prevented, true);
@@ -266,6 +298,7 @@ test("moves only from the dedicated handle and persists after pointer release", 
 
 test("keyboard arrows move the toaster and persist normalized coordinates", async () => {
   const harness = createToasterContext();
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
   await flushPromises();
   const toaster = harness.elements.get("gravador-toaster");
   const handle = toaster.querySelector("#gravador-drag");
@@ -274,11 +307,16 @@ test("keyboard arrows move the toaster and persist normalized coordinates", asyn
   handle.dispatch("keydown", {
     key: "ArrowRight",
     shiftKey: false,
+    isTrusted: true,
     preventDefault() { prevented = true; },
   });
   await flushPromises();
 
   assert.equal(handle.getAttribute("aria-label"), "Mover painel de gravação");
+  assert.equal(
+    handle.getAttribute("title"),
+    "Arraste para mover. Use as setas; Shift+setas ajusta com passos menores.",
+  );
   assert.equal(prevented, true);
   assert.equal(toaster.style.left, "410px");
   assert.equal(toaster.style.top, "16px");
@@ -291,6 +329,17 @@ test("keeps the original start time after moving and hiding/showing", async () =
   const harness = createToasterContext();
   await flushPromises();
   harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  const handle = toaster.querySelector("#gravador-drag");
+  handle.dispatch("pointerdown", {
+    button: 0, clientX: 410, clientY: 25, isPrimary: true, isTrusted: true, pointerId: 5,
+    preventDefault() {},
+  });
+  handle.dispatch("pointermove", {
+    clientX: 510, clientY: 125, isTrusted: true, pointerId: 5, preventDefault() {},
+  });
+  handle.dispatch("pointerup", { isTrusted: true, pointerId: 5 });
   await flushPromises();
   harness.setNow(12_000);
   harness.getMessageListener()({ type: "toaster:hide" });
@@ -311,10 +360,23 @@ test("continues showing the toaster when storage is unavailable", async () => {
   const toaster = harness.elements.get("gravador-toaster");
   assert.equal(toaster.style.display, "flex");
   assert.equal(toaster.style.left, "400px");
+  const handle = toaster.querySelector("#gravador-drag");
+  handle.dispatch("pointerdown", {
+    button: 0, clientX: 410, clientY: 25, isPrimary: true, isTrusted: true, pointerId: 6,
+    preventDefault() {},
+  });
+  handle.dispatch("pointermove", {
+    clientX: 510, clientY: 125, isTrusted: true, pointerId: 6, preventDefault() {},
+  });
+  handle.dispatch("pointerup", { isTrusted: true, pointerId: 6 });
+  await flushPromises();
+  assert.equal(toaster.style.left, "500px");
+  assert.equal(harness.storageSetAttempts(), 1);
 });
 
 test("keeps the toaster clamped after the viewport shrinks below its size", async () => {
   const harness = createToasterContext(undefined, { innerWidth: 1000, innerHeight: 800 });
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
   await flushPromises();
   const toaster = harness.elements.get("gravador-toaster");
   harness.window.innerWidth = 100;
@@ -328,8 +390,177 @@ test("keeps the toaster clamped after the viewport shrinks below its size", asyn
 test("clicking stop still sends exactly one stop message", async () => {
   const harness = createToasterContext();
   const stop = harness.elements.get("gravador-toaster").querySelector("#gravador-stop");
-  stop.dispatch("click");
+  stop.dispatch("click", { isTrusted: true });
   await flushPromises();
 
   assert.equal(harness.sentMessages.filter((message) => message.type === "stop").length, 1);
+});
+
+test("page-generated stop clicks cannot stop an active recording", async () => {
+  const harness = createToasterContext();
+  const stop = harness.elements.get("gravador-toaster").querySelector("#gravador-stop");
+  stop.dispatch("click", { isTrusted: false });
+  await flushPromises();
+
+  assert.equal(harness.sentMessages.filter((message) => message.type === "stop").length, 0);
+});
+
+test("does not read the global position from an inactive page", async () => {
+  const harness = createToasterContext({ x: 0.75, y: 0.5 });
+  await flushPromises();
+
+  assert.equal(harness.storageReads(), 0);
+});
+
+test("an already-open tab reads the latest position when it starts recording", async () => {
+  const sharedStorage = { gravadorToasterPosition: { x: 0.5, y: 0.5 } };
+  const tabA = createToasterContext(undefined, { sharedStorage });
+  const tabB = createToasterContext(undefined, { sharedStorage });
+  await flushPromises();
+  tabA.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const handleA = tabA.elements.get("gravador-toaster").querySelector("#gravador-drag");
+  handleA.dispatch("pointerdown", {
+    button: 0, clientX: 410, clientY: 25, isPrimary: true, isTrusted: true, pointerId: 3,
+    preventDefault() {},
+  });
+  handleA.dispatch("pointermove", {
+    clientX: 510, clientY: 125, isTrusted: true, pointerId: 3, preventDefault() {},
+  });
+  handleA.dispatch("pointerup", { isTrusted: true, pointerId: 3 });
+  await flushPromises();
+
+  tabB.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  assert.equal(
+    tabB.elements.get("gravador-toaster").style.left,
+    tabA.elements.get("gravador-toaster").style.left,
+  );
+  assert.equal(
+    tabB.elements.get("gravador-toaster").style.top,
+    tabA.elements.get("gravador-toaster").style.top,
+  );
+});
+
+test("resizing a hidden tab neither saves coordinates nor shows the toaster offscreen", async () => {
+  const harness = createToasterContext({ x: 0.5, y: 0.5 });
+  await flushPromises();
+  harness.window.innerWidth = 300;
+  harness.getWindowListener("resize")();
+  await flushPromises();
+  assert.equal(harness.storageWrites.length, 0);
+
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  assert.ok(toaster.getBoundingClientRect().right <= harness.window.innerWidth);
+});
+
+test("an explicit show message wins over a late inactive state snapshot", async () => {
+  const harness = createToasterContext(undefined, { deferState: true });
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  harness.respondState({ recording: false, isRecordingTab: false });
+
+  assert.equal(harness.elements.get("gravador-toaster").style.display, "flex");
+});
+
+test("an explicit hide message wins over a late active state snapshot", async () => {
+  const harness = createToasterContext(undefined, { deferState: true });
+  harness.getMessageListener()({ type: "toaster:hide" });
+  harness.respondState({ recording: true, isRecordingTab: true, startTime: 5000 });
+  await flushPromises();
+
+  assert.equal(harness.elements.get("gravador-toaster").style.display, "none");
+});
+
+test("hiding the toaster removes the saved coordinates from page-readable DOM", async () => {
+  const harness = createToasterContext({ x: 0.75, y: 0.5 });
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  assert.equal(toaster.style.left, "600px");
+
+  harness.getMessageListener()({ type: "toaster:hide" });
+  assert.equal(toaster.style.left, "0px");
+  assert.equal(toaster.style.top, "0px");
+});
+
+test("restores the toaster from an active initial state snapshot", async () => {
+  const harness = createToasterContext(undefined, {
+    initialState: { recording: true, isRecordingTab: true, startTime: 5000 },
+  });
+  await flushPromises();
+
+  const toaster = harness.elements.get("gravador-toaster");
+  assert.equal(toaster.style.display, "flex");
+  assert.equal(toaster.style.left, "400px");
+});
+
+test("untrusted page-generated pointer events cannot change or persist the position", async () => {
+  const harness = createToasterContext();
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  const handle = toaster.querySelector("#gravador-drag");
+  handle.dispatch("pointerdown", {
+    button: 0, clientX: 410, clientY: 25, isPrimary: true, isTrusted: false, pointerId: 4,
+    preventDefault() {},
+  });
+  handle.dispatch("pointermove", {
+    clientX: 510, clientY: 125, isTrusted: false, pointerId: 4, preventDefault() {},
+  });
+  handle.dispatch("pointerup", { isTrusted: false, pointerId: 4 });
+  await flushPromises();
+
+  assert.equal(toaster.style.left, "400px");
+  assert.equal(harness.storageWrites.length, 0);
+});
+
+test("does not accept page-generated keyboard movement", async () => {
+  const harness = createToasterContext();
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  toaster.querySelector("#gravador-drag").dispatch("keydown", {
+    key: "ArrowRight",
+    isTrusted: false,
+    preventDefault() {},
+  });
+  await flushPromises();
+
+  assert.equal(toaster.style.left, "400px");
+  assert.equal(harness.storageWrites.length, 0);
+});
+
+test("clears the drag gesture when pointer capture is lost", async () => {
+  const harness = createToasterContext();
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  await flushPromises();
+  const toaster = harness.elements.get("gravador-toaster");
+  const handle = toaster.querySelector("#gravador-drag");
+  handle.dispatch("pointerdown", {
+    button: 0, clientX: 410, clientY: 25, isPrimary: true, isTrusted: true, pointerId: 8,
+    preventDefault() {},
+  });
+  handle.dispatch("lostpointercapture", { isTrusted: true, pointerId: 8 });
+  handle.dispatch("pointermove", {
+    clientX: 510, clientY: 125, isTrusted: true, pointerId: 8, preventDefault() {},
+  });
+
+  assert.equal(toaster.style.left, "400px");
+  assert.equal(toaster.style.top, "16px");
+});
+
+test("removes resize handling when the extension context becomes invalid", async () => {
+  const harness = createToasterContext();
+  const resizeListener = harness.getWindowListener("resize");
+  harness.invalidateRuntime();
+  harness.elements.get("gravador-toaster").querySelector("#gravador-stop").dispatch("click", {
+    isTrusted: true,
+  });
+  await flushPromises();
+
+  assert.equal(typeof resizeListener, "function");
+  assert.equal(harness.getWindowListener("resize"), undefined);
 });

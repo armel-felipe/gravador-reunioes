@@ -17,7 +17,7 @@
   el.innerHTML = `
     <span style="width:10px;height:10px;border-radius:50%;background:#ff3b30;display:inline-block;animation:gravadorPulse 1.2s infinite;"></span>
     <span id="gravador-timer" style="font-weight:bold;font-variant-numeric:tabular-nums;">00:00</span>
-    <button id="gravador-drag" type="button" tabindex="0" aria-label="Mover painel de gravação" title="Arraste para mover" style="background:transparent;color:#bbb;border:0;padding:3px 5px;cursor:move;font-size:16px;line-height:1;">⠿</button>
+    <button id="gravador-drag" type="button" tabindex="0" aria-label="Mover painel de gravação" title="Arraste para mover. Use as setas; Shift+setas ajusta com passos menores." style="background:transparent;color:#bbb;border:0;padding:3px 5px;cursor:move;font-size:16px;line-height:1;">⠿</button>
     <button id="gravador-stop" style="background:#ff3b30;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-size:13px;">Parar</button>
     <style>@keyframes gravadorPulse{0%,100%{opacity:1}50%{opacity:.3}}</style>
   `;
@@ -29,6 +29,10 @@
 
   let startTime = null;
   let deveMostrar = false;
+  let recebeuMensagemExplicita = false;
+  let posicaoCarregada = false;
+  let posicaoNaoSalva = false;
+  let cicloPosicao = 0;
   let posicaoAtual = { left: 0, top: 0 };
   let arraste = null;
 
@@ -54,6 +58,7 @@
   }
 
   async function salvarPosicao() {
+    if (!deveMostrar) return;
     const { width, height } = dimensoesToaster();
     const normalized = normalizarPosicao(
       posicaoAtual.left,
@@ -65,23 +70,28 @@
     );
     try {
       await chrome.storage.local.set({ gravadorToasterPosition: normalized });
+      posicaoNaoSalva = false;
     } catch (e) {
       // Falha de persistência não deve bloquear a interação nem a gravação.
+      posicaoNaoSalva = true;
     }
   }
 
-  async function carregarPosicao() {
-    let saved = null;
-    try {
-      const values = await chrome.storage.local.get("gravadorToasterPosition");
-      saved = values && values.gravadorToasterPosition;
-    } catch (e) {
-      // A preferência é opcional; usa a posição inicial se o storage falhar.
-    }
-
+  async function prepararPosicaoParaMostrar(cicloAtual) {
     const displayAnterior = el.style.display;
     el.style.display = "flex";
     el.style.visibility = "hidden";
+    let saved = null;
+    if (!posicaoNaoSalva) {
+      try {
+        const values = await chrome.storage.local.get("gravadorToasterPosition");
+        saved = values && values.gravadorToasterPosition;
+      } catch (e) {
+        // A preferência é opcional; usa a posição inicial se o storage falhar.
+      }
+    }
+
+    if (cicloAtual !== cicloPosicao || !deveMostrar) return;
     const { width, height } = dimensoesToaster();
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
       const restored = desnormalizarPosicao(
@@ -93,7 +103,7 @@
         height,
       );
       aplicarPosicao(restored.left, restored.top);
-    } else {
+    } else if (!posicaoCarregada) {
       const initial = posicaoInicial(
         window.innerWidth,
         window.innerHeight,
@@ -101,12 +111,13 @@
         height,
       );
       aplicarPosicao(initial.left, initial.top);
+    } else {
+      aplicarPosicao(posicaoAtual.left, posicaoAtual.top);
     }
+    posicaoCarregada = true;
     el.style.visibility = "";
-    el.style.display = displayAnterior;
+    el.style.display = "flex";
   }
-
-  const posicaoPronta = carregarPosicao();
 
   // Se a extensão for recarregada/atualizada, o contexto é invalidado e o
   // content script antigo fica órfão na página. Detecta e se auto-destrói.
@@ -116,12 +127,15 @@
 
   function limparOrfao() {
     clearInterval(timerInterval);
+    window.removeEventListener("resize", aoRedimensionar);
+    arraste = null;
     if (el && el.parentNode) el.parentNode.removeChild(el);
     window.__gravadorToaster = false;
   }
 
   let parando = false;
-  stopBtn.addEventListener("click", async () => {
+  stopBtn.addEventListener("click", async (event) => {
+    if (!event.isTrusted) return;
     if (parando) return;
     parando = true;
     stopBtn.disabled = true;
@@ -153,21 +167,30 @@
   function mostrarToaster(novoStartTime) {
     startTime = novoStartTime || Date.now();
     deveMostrar = true;
-    posicaoPronta.then(() => {
-      if (!deveMostrar) return;
-      el.style.display = "flex";
+    const cicloAtual = ++cicloPosicao;
+    prepararPosicaoParaMostrar(cicloAtual).then(() => {
+      if (cicloAtual !== cicloPosicao || !deveMostrar) return;
       updateTimer();
     });
   }
 
   function ocultarToaster() {
     deveMostrar = false;
+    cicloPosicao += 1;
+    arraste = null;
     el.style.display = "none";
+    el.style.left = "0px";
+    el.style.top = "0px";
     startTime = null;
   }
 
   dragHandle.addEventListener("pointerdown", (event) => {
-    if (event.isPrimary === false || (event.button !== undefined && event.button !== 0)) {
+    if (
+      !deveMostrar ||
+      !event.isTrusted ||
+      event.isPrimary === false ||
+      (event.button !== undefined && event.button !== 0)
+    ) {
       return;
     }
     event.preventDefault();
@@ -181,7 +204,7 @@
   });
 
   dragHandle.addEventListener("pointermove", (event) => {
-    if (!arraste || event.pointerId !== arraste.pointerId) return;
+    if (!event.isTrusted || !arraste || event.pointerId !== arraste.pointerId) return;
     event.preventDefault();
     aplicarPosicao(event.clientX - arraste.offsetX, event.clientY - arraste.offsetY);
   });
@@ -189,13 +212,20 @@
   function finalizarArraste(event) {
     if (!arraste || event.pointerId !== arraste.pointerId) return;
     arraste = null;
-    void salvarPosicao();
+    if (event.isTrusted && deveMostrar) {
+      posicaoNaoSalva = true;
+      void salvarPosicao();
+    }
   }
 
   dragHandle.addEventListener("pointerup", finalizarArraste);
   dragHandle.addEventListener("pointercancel", finalizarArraste);
+  dragHandle.addEventListener("lostpointercapture", (event) => {
+    if (arraste && event.pointerId === arraste.pointerId) arraste = null;
+  });
 
   dragHandle.addEventListener("keydown", (event) => {
+    if (!deveMostrar || !event.isTrusted) return;
     const passo = event.shiftKey ? 1 : 10;
     const deslocamentos = {
       ArrowDown: [0, passo],
@@ -210,19 +240,26 @@
       posicaoAtual.left + deslocamento[0],
       posicaoAtual.top + deslocamento[1],
     );
+    posicaoNaoSalva = true;
     void salvarPosicao();
   });
 
-  window.addEventListener("resize", () => {
+  function aoRedimensionar() {
+    if (!deveMostrar) return;
     aplicarPosicao(posicaoAtual.left, posicaoAtual.top);
+    posicaoNaoSalva = true;
     void salvarPosicao();
-  });
+  }
+
+  window.addEventListener("resize", aoRedimensionar);
 
   try {
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "toaster:show") {
+        recebeuMensagemExplicita = true;
         mostrarToaster(msg.startTime);
       } else if (msg.type === "toaster:hide") {
+        recebeuMensagemExplicita = true;
         ocultarToaster();
       }
     });
@@ -233,6 +270,7 @@
   // Estado inicial (ex.: página recarregou durante a gravação)
   try {
     chrome.runtime.sendMessage({ type: "getState" }, (resp) => {
+      if (recebeuMensagemExplicita) return;
       if (resp && resp.recording && resp.isRecordingTab) {
         mostrarToaster(resp.startTime);
       } else {
