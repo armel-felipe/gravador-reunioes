@@ -13,11 +13,11 @@ gravacao:
   tolerancia_frames_futuros_segundos: 5 # Compensa a latência de entrega dos chunks
 
 diarizacao:
-  model: "pyannote/speaker-diarization-3.1"
+  model: "pyannote/speaker-diarization-community-1"
   device: "auto"           # auto | cpu | mps | cuda (auto = mps no Apple Silicon, senão cpu)
   min_speakers: null       # null = automático
   max_speakers: null
-  limiar_fusao: 0.5        # similaridade mínima (cosine) para fundir speakers (0.0-1.0)
+  limiar_fusao: 0.85       # similaridade mínima (cosine) para fundir speakers (0.0-1.0)
   absorver_fragmentos_segundos: 60   # clusters de fala abaixo disso são absorvidos
 
 mapeamento_mic:

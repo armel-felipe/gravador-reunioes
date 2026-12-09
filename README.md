@@ -71,7 +71,7 @@ projeto/
 | Dependência | Onde conseguir | Por quê |
 |---|---|---|
 | **macOS** (Apple Silicon recomendado) | — | Whisper e pyannote rodam melhor com Metal |
-| **Python 3.11+** | `brew install python@3.11` | Scripts e servidor |
+| **Python 3.12** | `brew install python@3.12` | Servidor, host nativo e ambiente virtual |
 | **ffmpeg** | `brew install ffmpeg` | Conversão e mixagem de áudio |
 | **Chrome** | google.com/chrome | Extensão (Manifest V3) |
 | **Servidor de modelo LLM** | llama.cpp, LM Studio, Ollama ou OpenRouter | Geração de notas; o perfil ativo é definido em `config.yaml` |
@@ -87,31 +87,33 @@ projeto/
 git clone https://github.com/armel-felipe/gravador-reunioes.git
 cd gravador-reunioes
 
-# 2. Criar o .env com o token do HuggingFace
+# 2. Instalar os pré-requisitos do sistema
+brew install python@3.12 ffmpeg
+
+# 3. Aceitar as condições do modelo e configurar o token HuggingFace
+#   https://huggingface.co/pyannote/speaker-diarization-community-1
+#   Entre na conta, aceite as condições de acesso do Community-1 e crie
+#   um token HuggingFace do tipo Read em https://huggingface.co/settings/tokens
 cp .env.example .env
 # → edite o .env e troque hf_cole_seu_token_aqui pelo seu token real
-#   (crie em https://huggingface.co/settings/tokens, tipo Read)
-#   IMPORTANTE: aceite os termos dos modelos antes:
-#   https://huggingface.co/pyannote/speaker-diarization-3.1
-#   https://huggingface.co/pyannote/segmentation-3.0
 
-# 3. Subir o servidor local
+# 4. Subir o servidor local
 #    Peça "sobe o servidor" no chat ou use o botão "Ligar servidor" da extensão
 #    O servidor é iniciado desacoplado via launchd; não rode ./start.sh em primeiro plano.
 
-# 4. Carregar a extensão no Chrome
+# 5. Carregar a extensão no Chrome
 #    a) Abra chrome://extensions
 #    b) Ative o "Modo do desenvolvedor" (canto superior direito)
 #    c) Clique em "Carregar sem compactação" (Load unpacked)
 #    d) Selecione a pasta extension/ do projeto
 
-# 5. (Opcional) Registrar o controle do servidor pelo popup do Chrome (uma vez)
+# 6. (Opcional) Registrar o controle do servidor pelo popup do Chrome (uma vez)
 #    Copie o ID de 32 letras em chrome://extensions e execute:
 EXTENSION_ID=<id-da-extensao> ./native_host/install_native_host.sh
 #    Depois recarregue a extensão em chrome://extensions.
 #    e) Fixe o ícone "Gravador de Reuniões" na barra (quebra-cabeça 🧩 → pin)
 
-# 6. Verificar que está tudo de pé
+# 7. Verificar que está tudo de pé
 curl http://127.0.0.1:8765/health
 # → {"status":"ok"}
 ```
@@ -191,14 +193,23 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 
 ## 📦 Dependências de runtime
 
-| Componente | Dependência | Versão | Onde |
+| Componente | Dependência | Versão atual | Onde |
 |---|---|---|---|
-| **Servidor** | Python | 3.11+ | `server/requirements.txt` (fastapi, uvicorn, websockets) |
-| **Pipeline** | faster-whisper | 1.0.* | `scripts/requirements.txt` |
-| **Pipeline** | pyannote.audio | 3.4.* | `scripts/requirements.txt` |
-| **Pipeline** | huggingface_hub | 0.26.* | `scripts/requirements.txt` (compatível com pyannote 3.4) |
-| **Pipeline** | numpy | 1.26.* | `scripts/requirements.txt` (compatível com pyannote) |
-| **Pipeline** | requests | — | `scripts/requirements.txt` |
+| **Runtime** | Python | 3.12 | Homebrew: `brew install python@3.12` |
+| **Servidor** | fastapi | 0.115.* | `server/requirements.txt` |
+| **Servidor** | uvicorn[standard] | 0.30.* | `server/requirements.txt` |
+| **Servidor** | websockets | 12.* | `server/requirements.txt` |
+| **Pipeline** | faster-whisper | 1.2.1 | `scripts/requirements.txt` |
+| **Pipeline** | pyannote.audio | 4.2.0 | `scripts/requirements.txt` |
+| **Pipeline** | huggingface-hub | 0.28.1 | `scripts/requirements.txt` |
+| **Pipeline** | torch / torchaudio | 2.9.1 | `scripts/requirements.txt` |
+| **Pipeline** | torchcodec | 0.8.1 | `scripts/requirements.txt` |
+| **Pipeline** | numpy | 2.2.6 | `scripts/requirements.txt` |
+| **Pipeline** | soundfile | 0.14.0 | `scripts/requirements.txt` |
+| **Pipeline** | PyYAML | 6.0.4 | `scripts/requirements.txt` |
+| **Pipeline** | python-dotenv | 1.2.4 | `scripts/requirements.txt` |
+| **Pipeline** | notebook | 7.6.6 | `scripts/requirements.txt` |
+| **Testes** | pytest | 8.4.2 (pipeline), 8.* (servidor) | `scripts/requirements.txt`, `server/requirements.txt` |
 | **Sistema** | ffmpeg | 8.x (brew) | `brew install ffmpeg` |
 | **Sistema** | Servidor LLM | — | llama.cpp, LM Studio, Ollama local/cloud ou OpenRouter, conforme o perfil ativo |
 | **Sistema** | Chrome | — | Extensão MV3 |
@@ -243,7 +254,9 @@ Cobre: pipeline e scripts (incluindo `native_host/`) com pytest, além dos teste
 | Problema | Solução |
 |---|---|
 | Popup diz "Servidor offline" | Use o botão **Ligar servidor** no popup ou peça *"sobe o servidor"* no chat; não rode `./start.sh` em primeiro plano |
-| Diarização falha com erro de token | Confira o `.env` (HUGGINGFACE_TOKEN) e se aceitou os termos dos 2 modelos |
+| `Python 3.12 não encontrado` | Instale com `brew install python@3.12` e abra um novo terminal para atualizar o `PATH` |
+| `.venv` usa outra versão do Python | O inicializador não substitui ambientes existentes. Preserve ou faça backup do `.venv` e recrie-o explicitamente com `python3.12 -m venv .venv`; depois reinstale `server/requirements.txt` e `scripts/requirements.txt` |
+| Diarização falha com erro de acesso/token | Aceite as condições do [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) na sua conta HuggingFace e configure no `.env` um token Read válido (`HUGGINGFACE_TOKEN`) |
 | Whisper muito lento | Escolha um modelo menor, como `small` ou `base`, em `whisper.model` no `config.yaml` |
 | Notas falham | Confira se o provedor selecionado em `llm.active` está acessível e, se necessário, se a variável configurada em `api_key_env` está disponível |
 | Diarização com rótulos demais | Ajuste `diarizacao.min_speakers`/`max_speakers` no `config.yaml` |

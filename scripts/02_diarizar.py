@@ -6,28 +6,41 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import torch
-
-# PyTorch 2.6+ carrega checkpoints com weights_only=True por padrão;
-# os checkpoints do pyannote contêm classes customizadas que precisam ser permitidas.
-from pyannote.audio.core.task import Problem, Resolution, Specifications
-from pyannote.audio.models.embedding import XVectorMFCC, XVectorSincNet
-from pyannote.audio.models.segmentation import PyanNet
-
-torch.serialization.add_safe_globals([
-    torch.torch_version.TorchVersion,
-    Specifications,
-    Problem,
-    Resolution,
-    XVectorMFCC,
-    XVectorSincNet,
-    PyanNet,
-])
-
 from common import load_config, audio_paths
-from pyannote.audio import Pipeline
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def normalizar_diarizacao(resultado) -> list[dict]:
+    """Converte a saída Community-1 para o contrato interno de segmentos."""
+    diarizacao = getattr(resultado, "speaker_diarization", None)
+    itertracks = getattr(diarizacao, "itertracks", None)
+    if not callable(itertracks):
+        raise ValueError("Resultado pyannote sem diarização iterável.")
+
+    segmentos = []
+    for item in itertracks(yield_label=True):
+        if not isinstance(item, (tuple, list)) or len(item) != 3:
+            raise ValueError("Track pyannote inválido.")
+        turno, _, speaker = item
+        if not isinstance(speaker, str) or not speaker.strip():
+            raise ValueError("Track pyannote sem rótulo de falante válido.")
+        try:
+            start = round(float(turno.start), 2)
+            end = round(float(turno.end), 2)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("Track pyannote sem tempos válidos.") from exc
+        segmentos.append({"start": start, "end": end, "speaker": speaker})
+    return segmentos
+
+
+def preparar_kwargs_inferencia(config: dict) -> dict:
+    """Inclui limites de falantes somente quando foram configurados."""
+    return {
+        chave: config[chave]
+        for chave in ("min_speakers", "max_speakers")
+        if config.get(chave) is not None
+    }
 
 
 def carregar_token() -> str:
@@ -50,12 +63,15 @@ def carregar_token() -> str:
 
 
 def main(nome_base: str):
+    import torch
+    from pyannote.audio import Pipeline
+
     cfg = load_config()
     paths = audio_paths(nome_base)
     token = carregar_token()
     pipeline = Pipeline.from_pretrained(
         cfg["diarizacao"]["model"],
-        use_auth_token=token,
+        token=token,
     )
     # pyannote roda em CPU por padrão; usar MPS (Apple Silicon) quando disponível
     # acelera ~3-4x sem perder qualidade (mesmo modelo, mesmo resultado).
@@ -65,16 +81,9 @@ def main(nome_base: str):
     else:
         device = torch.device(device_name)
     pipeline.to(device)
-    kwargs = {}
-    if cfg["diarizacao"]["min_speakers"]:
-        kwargs["min_speakers"] = cfg["diarizacao"]["min_speakers"]
-    if cfg["diarizacao"]["max_speakers"]:
-        kwargs["max_speakers"] = cfg["diarizacao"]["max_speakers"]
+    kwargs = preparar_kwargs_inferencia(cfg["diarizacao"])
     diarization = pipeline(str(paths["wav"]), **kwargs)
-    resultado = [
-        {"start": round(turn.start, 2), "end": round(turn.end, 2), "speaker": speaker}
-        for turn, _, speaker in diarization.itertracks(yield_label=True)
-    ]
+    resultado = normalizar_diarizacao(diarization)
     with open(paths["diarizacao_json"], "w", encoding="utf-8") as f:
         json.dump(resultado, f, ensure_ascii=False, indent=2)
     print(f"Diarização: {len(resultado)} segmentos → {paths['diarizacao_json']}")
