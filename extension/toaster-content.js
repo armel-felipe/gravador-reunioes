@@ -1,5 +1,4 @@
-// toaster-content.js — injeta o controle flutuante de gravação DENTRO da página
-// (canto inferior direito, como um toast). Comunicado pelo background.
+// toaster-content.js — injeta o controle flutuante de gravação dentro da página.
 (() => {
   // Substitui um toaster órfão deixado por uma versão anterior da extensão.
   // Isso é necessário porque o contexto do content script antigo pode ter
@@ -9,14 +8,16 @@
   const el = document.createElement("div");
   el.id = "gravador-toaster";
   el.style.cssText = `
-    position: fixed; bottom: 16px; right: 16px; z-index: 2147483647;
+    position: fixed; left: 0; top: 0; z-index: 2147483647;
     background: #1e1e1e; color: #fff; font-family: system-ui, sans-serif;
-    padding: 10px 14px; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    padding: 8px 10px; border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.4);
     display: none; align-items: center; gap: 10px; font-size: 14px;
+    user-select: none; touch-action: none;
   `;
   el.innerHTML = `
     <span style="width:10px;height:10px;border-radius:50%;background:#ff3b30;display:inline-block;animation:gravadorPulse 1.2s infinite;"></span>
     <span id="gravador-timer" style="font-weight:bold;font-variant-numeric:tabular-nums;">00:00</span>
+    <button id="gravador-drag" type="button" tabindex="0" aria-label="Mover painel de gravação" title="Arraste para mover" style="background:transparent;color:#bbb;border:0;padding:3px 5px;cursor:move;font-size:16px;line-height:1;">⠿</button>
     <button id="gravador-stop" style="background:#ff3b30;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-size:13px;">Parar</button>
     <style>@keyframes gravadorPulse{0%,100%{opacity:1}50%{opacity:.3}}</style>
   `;
@@ -24,6 +25,88 @@
 
   const timerEl = el.querySelector("#gravador-timer");
   const stopBtn = el.querySelector("#gravador-stop");
+  const dragHandle = el.querySelector("#gravador-drag");
+
+  let startTime = null;
+  let deveMostrar = false;
+  let posicaoAtual = { left: 0, top: 0 };
+  let arraste = null;
+
+  function dimensoesToaster() {
+    const rect = el.getBoundingClientRect();
+    return { width: rect.width, height: rect.height };
+  }
+
+  function aplicarPosicao(left, top) {
+    const { width, height } = dimensoesToaster();
+    posicaoAtual = limitarPosicao(
+      left,
+      top,
+      window.innerWidth,
+      window.innerHeight,
+      width,
+      height,
+    );
+    el.style.left = `${posicaoAtual.left}px`;
+    el.style.top = `${posicaoAtual.top}px`;
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+  }
+
+  async function salvarPosicao() {
+    const { width, height } = dimensoesToaster();
+    const normalized = normalizarPosicao(
+      posicaoAtual.left,
+      posicaoAtual.top,
+      window.innerWidth,
+      window.innerHeight,
+      width,
+      height,
+    );
+    try {
+      await chrome.storage.local.set({ gravadorToasterPosition: normalized });
+    } catch (e) {
+      // Falha de persistência não deve bloquear a interação nem a gravação.
+    }
+  }
+
+  async function carregarPosicao() {
+    let saved = null;
+    try {
+      const values = await chrome.storage.local.get("gravadorToasterPosition");
+      saved = values && values.gravadorToasterPosition;
+    } catch (e) {
+      // A preferência é opcional; usa a posição inicial se o storage falhar.
+    }
+
+    const displayAnterior = el.style.display;
+    el.style.display = "flex";
+    el.style.visibility = "hidden";
+    const { width, height } = dimensoesToaster();
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+      const restored = desnormalizarPosicao(
+        saved.x,
+        saved.y,
+        window.innerWidth,
+        window.innerHeight,
+        width,
+        height,
+      );
+      aplicarPosicao(restored.left, restored.top);
+    } else {
+      const initial = posicaoInicial(
+        window.innerWidth,
+        window.innerHeight,
+        width,
+        height,
+      );
+      aplicarPosicao(initial.left, initial.top);
+    }
+    el.style.visibility = "";
+    el.style.display = displayAnterior;
+  }
+
+  const posicaoPronta = carregarPosicao();
 
   // Se a extensão for recarregada/atualizada, o contexto é invalidado e o
   // content script antigo fica órfão na página. Detecta e se auto-destrói.
@@ -59,10 +142,6 @@
     }
   });
 
-  // Content scripts NÃO têm acesso a chrome.storage.session (só popup/background).
-  // O estado vem do background via mensagens.
-  let startTime = null;
-
   function updateTimer() {
     if (!startTime) return;
     const elapsed = Math.floor((Date.now() - startTime) / 1000);
@@ -71,15 +150,80 @@
     timerEl.textContent = `${m}:${s}`;
   }
 
+  function mostrarToaster(novoStartTime) {
+    startTime = novoStartTime || Date.now();
+    deveMostrar = true;
+    posicaoPronta.then(() => {
+      if (!deveMostrar) return;
+      el.style.display = "flex";
+      updateTimer();
+    });
+  }
+
+  function ocultarToaster() {
+    deveMostrar = false;
+    el.style.display = "none";
+    startTime = null;
+  }
+
+  dragHandle.addEventListener("pointerdown", (event) => {
+    if (event.isPrimary === false || (event.button !== undefined && event.button !== 0)) {
+      return;
+    }
+    event.preventDefault();
+    const rect = el.getBoundingClientRect();
+    arraste = {
+      pointerId: event.pointerId,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+    };
+    dragHandle.setPointerCapture(event.pointerId);
+  });
+
+  dragHandle.addEventListener("pointermove", (event) => {
+    if (!arraste || event.pointerId !== arraste.pointerId) return;
+    event.preventDefault();
+    aplicarPosicao(event.clientX - arraste.offsetX, event.clientY - arraste.offsetY);
+  });
+
+  function finalizarArraste(event) {
+    if (!arraste || event.pointerId !== arraste.pointerId) return;
+    arraste = null;
+    void salvarPosicao();
+  }
+
+  dragHandle.addEventListener("pointerup", finalizarArraste);
+  dragHandle.addEventListener("pointercancel", finalizarArraste);
+
+  dragHandle.addEventListener("keydown", (event) => {
+    const passo = event.shiftKey ? 1 : 10;
+    const deslocamentos = {
+      ArrowDown: [0, passo],
+      ArrowLeft: [-passo, 0],
+      ArrowRight: [passo, 0],
+      ArrowUp: [0, -passo],
+    };
+    const deslocamento = deslocamentos[event.key];
+    if (!deslocamento) return;
+    event.preventDefault();
+    aplicarPosicao(
+      posicaoAtual.left + deslocamento[0],
+      posicaoAtual.top + deslocamento[1],
+    );
+    void salvarPosicao();
+  });
+
+  window.addEventListener("resize", () => {
+    aplicarPosicao(posicaoAtual.left, posicaoAtual.top);
+    void salvarPosicao();
+  });
+
   try {
     chrome.runtime.onMessage.addListener((msg) => {
       if (msg.type === "toaster:show") {
-        startTime = msg.startTime || Date.now();
-        el.style.display = "flex";
-        updateTimer();
+        mostrarToaster(msg.startTime);
       } else if (msg.type === "toaster:hide") {
-        el.style.display = "none";
-        startTime = null;
+        ocultarToaster();
       }
     });
   } catch (e) {
@@ -90,12 +234,9 @@
   try {
     chrome.runtime.sendMessage({ type: "getState" }, (resp) => {
       if (resp && resp.recording && resp.isRecordingTab) {
-        startTime = resp.startTime || Date.now();
-        el.style.display = "flex";
-        updateTimer();
+        mostrarToaster(resp.startTime);
       } else {
-        startTime = null;
-        el.style.display = "none";
+        ocultarToaster();
       }
     });
   } catch (e) {

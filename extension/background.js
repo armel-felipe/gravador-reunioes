@@ -36,7 +36,7 @@ async function showToaster(tabId) {
       // Injeta na hora e tenta de novo.
       await chrome.scripting.executeScript({
         target: { tabId },
-        files: ["toaster-lifecycle.js", "toaster-content.js"]
+        files: ["toaster-lifecycle.js", "toaster-position.js", "toaster-content.js"]
       });
       await chrome.tabs.sendMessage(tabId, msg);
     }

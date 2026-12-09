@@ -70,3 +70,66 @@ test("inicia uma nova gravação com startTime novo antes de mostrar o toaster",
   ]);
   assert.equal(alteracoes.some((valores) => valores.startTime === 5000), true);
 });
+
+test("injeta o helper de posição antes do toaster em abas sem content script", async () => {
+  const injecoes = [];
+  let listener;
+  let primeiraMensagem = true;
+  const chrome = {
+    offscreen: {
+      async hasDocument() { return true; },
+      async closeDocument() {},
+      async createDocument() {},
+    },
+    tabCapture: {
+      async getMediaStreamId() { return "stream-id"; },
+    },
+    runtime: {
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      onMessage: { addListener(fn) { listener = fn; } },
+      async sendMessage() { return { ok: true }; },
+    },
+    scripting: {
+      async executeScript(details) { injecoes.push(details.files); },
+    },
+    storage: {
+      session: {
+        async get(key) { return { [key]: undefined }; },
+        async set() {},
+      },
+    },
+    tabs: {
+      async query() { return [{ id: 321 }]; },
+      async sendMessage() {
+        if (primeiraMensagem) {
+          primeiraMensagem = false;
+          throw new Error("Receiving end does not exist");
+        }
+      },
+    },
+  };
+  const context = vm.createContext({
+    chrome,
+    importScripts() {},
+    Date: { now: () => 5000 },
+    Promise,
+    setTimeout,
+    clearTimeout,
+  });
+  vm.runInContext(
+    fs.readFileSync(require.resolve("./background.js"), "utf8"),
+    context,
+    { filename: "background.js" },
+  );
+
+  await new Promise((resolve) => {
+    listener({ type: "start", nome: "teste", comMic: false }, {}, resolve);
+  });
+
+  assert.deepEqual(JSON.parse(JSON.stringify(injecoes)), [[
+    "toaster-lifecycle.js",
+    "toaster-position.js",
+    "toaster-content.js",
+  ]]);
+});
