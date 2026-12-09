@@ -140,7 +140,7 @@ def _converter_pcm(pcm: Path, destino: Path, taxa: int) -> None:
 def _diarizar(caminho: Path, cfg: dict, token: str) -> list:
     from pyannote.audio import Pipeline
 
-    pipeline = Pipeline.from_pretrained(cfg["diarizacao"]["model"], use_auth_token=token)
+    pipeline = Pipeline.from_pretrained(cfg["diarizacao"]["model"], token=token)
     dispositivo = cfg["diarizacao"].get("device", "auto")
     if dispositivo == "auto":
         device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -154,9 +154,15 @@ def _diarizar(caminho: Path, cfg: dict, token: str) -> list:
     if cfg["diarizacao"]["max_speakers"]:
         ajustes["max_speakers"] = cfg["diarizacao"]["max_speakers"]
 
+    resultado = pipeline(str(caminho), **ajustes)
+    diarizacao = getattr(resultado, "speaker_diarization", resultado)
+    itertracks = getattr(diarizacao, "itertracks", None)
+    if not callable(itertracks):
+        raise TypeError("resultado da diarização não expõe itertracks callable")
+
     return [
         {"start": round(turno.start, 2), "end": round(turno.end, 2), "speaker": rotulo}
-        for turno, _, rotulo in pipeline(str(caminho), **ajustes).itertracks(yield_label=True)
+        for turno, _, rotulo in itertracks(yield_label=True)
     ]
 
 

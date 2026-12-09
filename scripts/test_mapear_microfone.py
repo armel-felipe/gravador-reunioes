@@ -305,3 +305,96 @@ def test_mapear_evento_feliz_usa_16k_e_devolve_matched(tmp_path, monkeypatch):
     assert [sr for sr, _ in chamadas_embeddings] == [16000, 16000]
     assert cargas[0].endswith("mic.wav")
     assert cargas[1] == str(paths["wav"])
+
+
+def test_diarizar_usa_token_e_preserva_dispositivo_e_ajustes(monkeypatch, tmp_path):
+    import pyannote.audio
+    from mapear_microfone import _diarizar
+
+    chamadas = []
+
+    class PipelineFalso:
+        def to(self, device):
+            chamadas.append(("to", device))
+
+        def __call__(self, caminho, **ajustes):
+            chamadas.append(("call", caminho, ajustes))
+
+            class Resultado:
+                @staticmethod
+                def itertracks(yield_label):
+                    assert yield_label is True
+                    return iter([])
+
+            return Resultado()
+
+    def from_pretrained(modelo, *, token):
+        chamadas.append(("pretrained", modelo, token))
+        return PipelineFalso()
+
+    monkeypatch.setattr(pyannote.audio.Pipeline, "from_pretrained", from_pretrained)
+
+    resultado = _diarizar(
+        tmp_path / "mic.wav",
+        {"diarizacao": {
+            "model": "pyannote/test",
+            "device": "cpu",
+            "min_speakers": 1,
+            "max_speakers": 2,
+        }},
+        "hf-token",
+    )
+
+    assert resultado == []
+    assert chamadas[0] == ("pretrained", "pyannote/test", "hf-token")
+    assert chamadas[1][0] == "to"
+    assert str(chamadas[1][1]) == "cpu"
+    assert chamadas[2] == (
+        "call", str(tmp_path / "mic.wav"), {"min_speakers": 1, "max_speakers": 2}
+    )
+
+
+def test_diarizar_extrai_annotation_de_diarize_output(monkeypatch, tmp_path):
+    import pyannote.audio
+    from mapear_microfone import _diarizar
+
+    class Annotation:
+        @staticmethod
+        def itertracks(yield_label):
+            assert yield_label is True
+            return iter([
+                (type("Turno", (), {"start": 1.234, "end": 2.345})(), None, "SPEAKER_00"),
+                (type("Turno", (), {"start": 3.456, "end": 4.567})(), None, "SPEAKER_01"),
+            ])
+
+    class DiarizeOutput:
+        speaker_diarization = Annotation()
+
+    class PipelineFalso:
+        def to(self, _device):
+            pass
+
+        def __call__(self, _caminho, **_ajustes):
+            return DiarizeOutput()
+
+    monkeypatch.setattr(
+        pyannote.audio.Pipeline,
+        "from_pretrained",
+        lambda *_args, **_kwargs: PipelineFalso(),
+    )
+
+    resultado = _diarizar(
+        tmp_path / "mic.wav",
+        {"diarizacao": {
+            "model": "pyannote/test",
+            "device": "cpu",
+            "min_speakers": None,
+            "max_speakers": None,
+        }},
+        "hf-token",
+    )
+
+    assert resultado == [
+        {"start": 1.23, "end": 2.35, "speaker": "SPEAKER_00"},
+        {"start": 3.46, "end": 4.57, "speaker": "SPEAKER_01"},
+    ]

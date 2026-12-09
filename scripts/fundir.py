@@ -223,7 +223,7 @@ MODELO_EMBEDDING = "pyannote/wespeaker-voxceleb-resnet34-LM"
 
 def carregar_modelo_embedding(token: str):
     """Carrega o modelo de embeddings de voz usado na fusão e no mapa do microfone."""
-    modelo = XVectorSincNet.from_pretrained(MODELO_EMBEDDING, use_auth_token=token)
+    modelo = XVectorSincNet.from_pretrained(MODELO_EMBEDDING, token=token)
     modelo.eval()
     return modelo
 

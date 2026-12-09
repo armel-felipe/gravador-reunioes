@@ -616,3 +616,26 @@ def test_absorver_fragmentos_respeita_cluster_longo_ja_fundido():
     assert fundidos_similaridade["SPEAKER_02"] == "SPEAKER_01"
     assert fundidos == fundidos_similaridade
     assert decisoes == []
+
+
+def test_carregar_modelo_embedding_usa_token(monkeypatch):
+    import fundir
+
+    chamadas = []
+
+    class Modelo:
+        def eval(self):
+            chamadas.append(("eval",))
+
+    class XVectorSincNetFalso:
+        @staticmethod
+        def from_pretrained(nome, *, token):
+            chamadas.append((nome, token))
+            return Modelo()
+
+    monkeypatch.setattr(fundir, "XVectorSincNet", XVectorSincNetFalso)
+
+    modelo = fundir.carregar_modelo_embedding("hf-token")
+
+    assert isinstance(modelo, Modelo)
+    assert chamadas == [(fundir.MODELO_EMBEDDING, "hf-token"), ("eval",)]

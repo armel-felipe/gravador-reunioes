@@ -1,6 +1,8 @@
 __pycache__/
 *.pyc
 .venv/
+.venv-py312-staging/
+/runs/staging/
 .DS_Store
 .env
 .opencode/openwork/
