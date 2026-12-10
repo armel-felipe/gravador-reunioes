@@ -68,6 +68,16 @@ projeto/
 
 ---
 
+## 📚 Documentação e evolução
+
+- `AGENTS.md` — regras que orientam agentes e validação das mudanças.
+- `mapa.md` — inventário detalhado de scripts, skills, ferramentas e fluxos.
+- `ROADMAP.md` — histórico permanente da evolução do produto e tarefas futuras.
+
+Ao fazer uma melhoria, corrigir um bug ou trocar uma ferramenta, mantenha os três documentos atualizados conforme a governança descrita em `AGENTS.md`.
+
+---
+
 ## 🚀 Instalação (em qualquer computador)
 
 ### Pré-requisitos

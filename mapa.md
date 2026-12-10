@@ -4,6 +4,19 @@ Este documento descreve **todos os scripts, skills e arquivos de configuração*
 
 ---
 
+## 📚 Governança da documentação
+
+As mudanças funcionais do produto devem manter estes documentos sincronizados:
+
+| Documento | Responsabilidade |
+|---|---|
+| `AGENTS.md` | Regras operacionais para agentes e critérios de conclusão |
+| `README.md` | Visão geral, instalação, configuração e uso |
+| `mapa.md` | Inventário técnico de scripts, skills, arquivos, ferramentas e fluxos |
+| `ROADMAP.md` | Histórico permanente da evolução, além das tarefas planejadas |
+
+Ao alterar o programa, atualize o inventário técnico e o comportamento documentado e registre a mudança no histórico do `ROADMAP.md`.
+
 ## 🧩 Skills do OpenWork (acionáveis no chat)
 
 As skills ficam em `.opencode/skills/` e são carregadas pelo agente quando você pede algo no chat.
