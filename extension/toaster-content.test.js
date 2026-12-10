@@ -17,6 +17,22 @@ test("loads toaster positioning before the content script", () => {
   ]);
 });
 
+test("substitui o timer por uma falha visível e desativa a parada ao receber erro", () => {
+  const harness = createToasterContext(undefined);
+  harness.getMessageListener()({ type: "toaster:show", startTime: 5000 });
+  harness.getMessageListener()({
+    type: "toaster:error",
+    error: "Gravação interrompida: erro no áudio.",
+  });
+
+  assert.equal(
+    harness.elements.get("gravador-toaster").querySelector("#gravador-timer").textContent,
+    "Gravação interrompida: erro no áudio.",
+  );
+  assert.equal(harness.elements.get("gravador-toaster").querySelector("#gravador-stop").disabled, true);
+  assert.equal(harness.elements.get("gravador-toaster").querySelector("#gravador-stop").textContent, "Interrompida");
+});
+
 class FakeElement {
   constructor(id = "") {
     this.id = id;

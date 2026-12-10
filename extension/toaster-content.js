@@ -167,11 +167,25 @@
   function mostrarToaster(novoStartTime) {
     startTime = novoStartTime || Date.now();
     deveMostrar = true;
+    el.style.background = "#1e1e1e";
+    stopBtn.disabled = false;
+    stopBtn.textContent = "Parar";
     const cicloAtual = ++cicloPosicao;
     prepararPosicaoParaMostrar(cicloAtual).then(() => {
       if (cicloAtual !== cicloPosicao || !deveMostrar) return;
       updateTimer();
     });
+  }
+
+  function mostrarFalhaToaster(error) {
+    startTime = null;
+    deveMostrar = true;
+    stopBtn.disabled = true;
+    stopBtn.textContent = "Interrompida";
+    timerEl.textContent = error || "Erro no áudio. A gravação foi interrompida.";
+    el.style.background = "#7f1d1d";
+    const cicloAtual = ++cicloPosicao;
+    prepararPosicaoParaMostrar(cicloAtual);
   }
 
   function ocultarToaster() {
@@ -258,6 +272,9 @@
       if (msg.type === "toaster:show") {
         recebeuMensagemExplicita = true;
         mostrarToaster(msg.startTime);
+      } else if (msg.type === "toaster:error") {
+        recebeuMensagemExplicita = true;
+        mostrarFalhaToaster(msg.error);
       } else if (msg.type === "toaster:hide") {
         recebeuMensagemExplicita = true;
         ocultarToaster();

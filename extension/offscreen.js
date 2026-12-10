@@ -6,6 +6,50 @@ let micStream = null;
 let workletNodes = [];
 let ctx = null;
 let stopPromise = null;
+let sessionStarted = false;
+let audioFailurePromise = null;
+
+function interromperPorFalhaAudio() {
+  if (audioFailurePromise) return audioFailurePromise;
+
+  audioFailurePromise = (async () => {
+    const currentWs = ws;
+    const currentCtx = ctx;
+    const error = "Falha no dispositivo ou no processamento de áudio. A gravação foi interrompida.";
+
+    if (tabStream) tabStream.getTracks().forEach((track) => track.stop());
+    if (micStream) micStream.getTracks().forEach((track) => track.stop());
+    tabStream = null;
+    micStream = null;
+    workletNodes = [];
+    ws = null;
+    ctx = null;
+
+    if (currentWs && currentWs.readyState < WebSocket.CLOSING) {
+      if (currentWs.readyState === WebSocket.OPEN && sessionStarted) {
+        currentWs.send(JSON.stringify({ type: "end" }));
+      }
+      currentWs.close();
+    }
+    sessionStarted = false;
+
+    if (currentCtx && currentCtx.state !== "closed") {
+      try {
+        await currentCtx.close();
+      } catch (e) {
+        // O contexto pode já ter sido fechado pelo renderer.
+      }
+    }
+
+    try {
+      await chrome.runtime.sendMessage({ type: "capture:fatal-error", error });
+    } catch (e) {
+      // O servidor ainda pode ter salvo os frames recebidos antes da falha.
+    }
+  })();
+
+  return audioFailurePromise;
+}
 
 function connectWs() {
   return new Promise((resolve, reject) => {
@@ -72,31 +116,82 @@ function flushWorkletNodes() {
 }
 
 async function startRecording(nome, streamId, comMic) {
+  sessionStarted = false;
+  audioFailurePromise = null;
   try {
-    // 1. Consome o streamId IMEDIATAMENTE — ele expira em ~5s.
-    //    Se demorar (connectWs, addModule), o Chrome rejeita a captura.
+    // Adquire todos os canais pedidos antes de abrir a sessão no servidor.
+    // Assim, uma falha de permissão no microfone não deixa uma gravação vazia
+    // da aba parecendo ter sido iniciada.
+    if (comMic) {
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (e) {
+        if (e && e.name === "NotAllowedError") {
+          throw new Error(
+            "O Chrome não liberou o microfone para a extensão. Use “Permitir microfone” e tente gravar novamente."
+          );
+        }
+        throw new Error(`Não foi possível iniciar o microfone: ${e}`);
+      }
+    }
+
+    // Consome o streamId logo após obter o microfone; ele expira em ~5s.
     tabStream = await navigator.mediaDevices.getUserMedia({
       audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: streamId } }
     });
 
-    // 2. Conecta ao servidor e prepara o áudio
-    ws = await connectWs();
+    // Prepara e ativa o relógio de áudio antes de abrir uma sessão persistente.
+    // Um AudioContext suspenso não chama o AudioWorklet e enviaria zero chunks.
     ctx = new AudioContext();
-    // addModule exige URL absoluta em offscreen documents (caminho relativo falha)
+    const contextoAudio = ctx;
+    const aoFalharAudio = () => {
+      if (stopPromise) return;
+      void interromperPorFalhaAudio();
+    };
+    contextoAudio.addEventListener("error", aoFalharAudio);
+    contextoAudio.addEventListener("statechange", () => {
+      if (ctx === contextoAudio && contextoAudio.state !== "running") {
+        aoFalharAudio();
+      }
+    });
     await ctx.audioWorklet.addModule(chrome.runtime.getURL("worklet.js"));
+    await ctx.resume();
+    if (ctx.state !== "running") {
+      throw new Error(`AudioContext não iniciou (estado: ${ctx.state}).`);
+    }
+
+    // 2. Só abre a sessão no servidor depois que os canais e o áudio estão prontos.
+    ws = await connectWs();
     ws.send(JSON.stringify({ type: "start", nome, sample_rate: ctx.sampleRate }));
 
     // 3. Espera a confirmação do servidor antes de prosseguir.
     //    Se o servidor rejeitar (nome inválido, etc.), aborta com o erro.
     await new Promise((resolve, reject) => {
+      const socket = ws;
       const timeout = setTimeout(() => reject(new Error("timeout aguardando servidor")), 5000);
-      ws.onmessage = (e) => {
+      const limpar = () => {
+        clearTimeout(timeout);
+        socket.removeEventListener("close", aoFechar);
+        socket.removeEventListener("error", aoErroWebSocket);
+      };
+      const aoFechar = () => {
+        limpar();
+        reject(new Error("conexão encerrada durante a inicialização do áudio"));
+      };
+      const aoErroWebSocket = () => {
+        limpar();
+        reject(new Error("falha na conexão com o servidor de gravação"));
+      };
+      socket.addEventListener("close", aoFechar, { once: true });
+      socket.addEventListener("error", aoErroWebSocket, { once: true });
+      socket.onmessage = (e) => {
         const msg = JSON.parse(e.data);
         if (msg.type === "started") {
-          clearTimeout(timeout);
+          limpar();
+          sessionStarted = true;
           resolve(msg);
         } else if (msg.type === "error") {
-          clearTimeout(timeout);
+          limpar();
           reject(new Error(msg.message));
         }
       };
@@ -106,7 +201,6 @@ async function startRecording(nome, streamId, comMic) {
     await sendAudio("tab", tabStream, 1.0);
 
     if (comMic) {
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       await sendAudio("mic", micStream, 0);
     }
     return { ok: true };
@@ -114,8 +208,8 @@ async function startRecording(nome, streamId, comMic) {
     if (ws && ws.readyState === WebSocket.OPEN) {
       if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
       if (micStream) micStream.getTracks().forEach((t) => t.stop());
-      await flushWorkletNodes();
-      ws.send(JSON.stringify({ type: "end" }));
+      if (workletNodes.length) await flushWorkletNodes();
+      if (sessionStarted) ws.send(JSON.stringify({ type: "end" }));
       ws.close();
     }
     if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
@@ -123,6 +217,12 @@ async function startRecording(nome, streamId, comMic) {
     tabStream = null;
     micStream = null;
     ws = null;
+    if (ctx) {
+      const contextoParaFechar = ctx;
+      ctx = null;
+      await contextoParaFechar.close();
+    }
+    sessionStarted = false;
     throw e;
   }
 }
@@ -152,9 +252,11 @@ function stopRecording() {
     micStream = null;
     workletNodes = [];
     ws = null;
+    sessionStarted = false;
     if (ctx) {
-      ctx.close();
+      const contextoParaFechar = ctx;
       ctx = null;
+      contextoParaFechar.close();
     }
     return { ok: true };
   })();

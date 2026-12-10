@@ -108,6 +108,14 @@ function updateUI() {
   toggleBtn.disabled = !recording && (!servidorOnline || operacaoServidor);
 }
 
+function mostrarFalhaCaptura(error) {
+  recording = false;
+  clearInterval(timerInterval);
+  timerInterval = null;
+  statusDiv.textContent = "Erro: " + (error || "A gravação foi interrompida por uma falha no áudio.");
+  updateUI();
+}
+
 serverToggleBtn.addEventListener("click", () => {
   if (servidorOnline) {
     serverConfirm.showModal();
@@ -151,15 +159,23 @@ toggleBtn.addEventListener("click", async () => {
         statusDiv.textContent = "Microfone bloqueado. Clique no 🔒 da barra de endereço → Microfone → Permitir.";
         return;
       }
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop()); // só para conceder a permissão
-      } catch (e) {
-        statusDiv.textContent = "Permissão de microfone negada. Clique no 🔒 da barra de endereço → Microfone → Permitir.";
-        return;
-      }
     }
-    const resp = await chrome.runtime.sendMessage({ type: "start", nome, comMic: comMicCheckbox.checked });
+    let resp;
+    try {
+      const iniciar = () => chrome.runtime.sendMessage({
+        type: "start",
+        nome,
+        comMic: comMicCheckbox.checked,
+      });
+      resp = comMicCheckbox.checked
+        ? await withMicPreflight(navigator.mediaDevices, iniciar)
+        : await iniciar();
+    } catch (e) {
+      statusDiv.textContent = e && e.name === "NotAllowedError"
+        ? "Permissão de microfone negada. Clique em “Permitir microfone” e tente novamente."
+        : `Não foi possível iniciar a gravação: ${e}`;
+      return;
+    }
     if (resp && resp.ok) {
       recording = true;
       updateTimer();
@@ -180,12 +196,22 @@ toggleBtn.addEventListener("click", async () => {
 
 // Restaura estado se o popup foi fechado e reaberto
 chrome.runtime.sendMessage({ type: "getState" }, (resp) => {
+  if (resp && resp.lastCaptureError) {
+    mostrarFalhaCaptura(resp.lastCaptureError);
+    return;
+  }
   if (resp && resp.recording) {
     recording = true;
     updateUI();
     updateTimer();
     timerInterval = setInterval(updateTimer, 1000);
     statusDiv.textContent = "Gravando…";
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg && msg.type === "capture:error") {
+    mostrarFalhaCaptura(msg.error);
   }
 });
 
