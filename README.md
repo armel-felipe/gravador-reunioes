@@ -1,6 +1,6 @@
 # Gravador de Reuniões
 
-Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Zoom web, YouTube), transcreve com **Whisper**, separa as vozes com **diarização (pyannote)** e gera **notas, resumo e plano de ação** com um LLM — por padrão via **llama.cpp**, com opções de LM Studio, Ollama local/cloud e OpenRouter, orquestrado pelo OpenWork.
+Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Zoom web, YouTube), transcreve com **Whisper**, separa as vozes com **diarização Community-1 (pyannote)** e gera **notas, resumo e plano de ação** com um LLM — por padrão via **llama.cpp**, com opções de LM Studio, Ollama local/cloud, OpenRouter e um provider separado para jogos, orquestrado pelo OpenWork.
 
 > **Como funciona:** a extensão do Chrome captura o áudio da aba + seu microfone e envia para um servidor local. O processamento (transcrição → diarização → notas) é disparado por você no chat do OpenWork, usando skills e scripts — não é um pipeline automático.
 
@@ -9,8 +9,9 @@ Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Z
 ## ✨ Funcionalidades
 
 - 🎙️ **Gravação no navegador** — captura o áudio da aba (participantes, vídeo) + seu microfone, mixados em um único arquivo
+- 🟥 **Painel flutuante de gravação** — exibe o tempo e o botão **Parar** na aba gravada; pode ser arrastado para qualquer posição, reposicionado com as setas e mantém a posição entre gravações e tamanhos de janela
 - 📝 **Transcrição** — Whisper (faster-whisper, local) com timestamps
-- 👥 **Diarização de vozes** — pyannote separa os falantes automaticamente ("Falante 1", "Falante 2"...)
+- 👥 **Diarização de vozes** — `pyannote/speaker-diarization-community-1` separa os falantes automaticamente ("Falante 1", "Falante 2"...)
 - 📋 **Notas automáticas** — resumo executivo, tópicos, decisões e plano de ação gerados pelo perfil LLM selecionado; inclui lista de participantes derivada da transcrição, com Felipe Armel associado ao rótulo identificado no canal do microfone e `SPEAKER_XX` para vozes não identificadas
 - 🗂️ **Material organizado** — áudios, transcrições e notas separados do código, em `99_material/` (ordena no fim do Finder)
 - 🧹 **Limpeza automática** — áudios com mais de 5 dias são apagados por padrão (mantendo transcrições e notas; ajuste em `config.yaml`)
@@ -27,6 +28,9 @@ projeto/
 │   ├── popup.html/js       ← interface Gravar/Parar
 │   ├── background.js       ← service worker (gerencia captura)
 │   ├── offscreen.html/js   ← página oculta que captura o áudio
+│   ├── toaster-content.js  ← painel flutuante com timer, Parar e alça de movimento
+│   ├── toaster-position.js ← posicionamento normalizado e limites do painel
+│   ├── toaster-lifecycle.js ← ciclo de vida do painel após recarregar a extensão
 │   └── icons/              ← ícones da extensão
 ├── server/                 ← servidor local de captura (Python/FastAPI)
 │   ├── main.py             ← API + WebSocket (127.0.0.1:8765)
@@ -120,7 +124,7 @@ curl http://127.0.0.1:8765/health
 
 Depois da instalação do host, o popup mostra o estado do servidor e oferece **Ligar servidor** e **Desligar servidor**. O desligamento pede confirmação; se houver uma gravação, ela é encerrada e o servidor confirma o salvamento antes de ser parado. O processamento da gravação continua sendo solicitado manualmente no chat.
 
-> **Nota sobre os modelos:** o `config.yaml` usa `llm.active: llama-cpp` por padrão, apontando para `http://100.87.71.48:18080/v1` com o modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Os perfis `ollama-local`, `ollama-cloud`, `llm-studio` e `openrouter` também estão configurados em `llm.providers`. Para perfis que exigem autenticação, configure com segurança a variável de ambiente indicada em `api_key_env`.
+> **Nota sobre os modelos:** o `config.yaml` usa `llm.active: llama-cpp` por padrão, apontando para `http://100.87.71.48:18080/v1` com o modelo `qwen4-35b-a3b-q4_k_m`. Os perfis `ollama-local`, `ollama-cloud`, `llm-studio`, `openrouter` e `games` também estão configurados em `llm.providers`. Para perfis que exigem autenticação, configure com segurança a variável de ambiente indicada em `api_key_env`.
 
 ---
 
@@ -132,9 +136,13 @@ Depois da instalação do host, o popup mostra o estado do servidor e oferece **
 2. Abra a reunião/videoaula no Chrome (Meet, Teams web, Zoom web, YouTube...)
 3. Clique no ícone da extensão → digite o **nome** (ex.: `reuniao_orcamento_ana`) → **Gravar**
 4. O Chrome pede permissão de **microfone** — aceite (é para capturar sua voz junto)
-5. Ao final, clique em **Parar** → "Gravação salva"
+5. Durante a gravação, use o painel flutuante na aba para acompanhar o tempo ou clicar em **Parar**
+6. Para mover o painel, arraste a alça `⠿`; também é possível focá-la e usar as setas (`Shift` + seta move em passos menores)
+7. Ao final, clique em **Parar** → "Gravação salva"
 
 O arquivo é salvo como `99_material/2026_09_09_14_30_reuniao_orcamento_ana/audio/2026_09_09_14_30_reuniao_orcamento_ana.wav` (data/hora + nome, agrupado por evento).
+
+O painel começa centralizado no alto da página, permanece dentro dos limites visíveis e salva sua posição normalizada no armazenamento local da extensão. Assim, a posição é restaurada mesmo quando o tamanho da janela muda. Se a extensão for recarregada durante uma gravação, o painel é reinjetado quando necessário; ao parar, ele é removido das abas.
 
 ### 2. Processar (transcrever + diarizar + notas)
 
@@ -200,6 +208,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 | **Servidor** | uvicorn[standard] | 0.30.* | `server/requirements.txt` |
 | **Servidor** | websockets | 12.* | `server/requirements.txt` |
 | **Pipeline** | faster-whisper | 1.2.1 | `scripts/requirements.txt` |
+| **Pipeline** | av (PyAV) | `<19` | `scripts/requirements.txt` |
 | **Pipeline** | pyannote.audio | 4.2.0 | `scripts/requirements.txt` |
 | **Pipeline** | huggingface-hub | 0.28.1 | `scripts/requirements.txt` |
 | **Pipeline** | torch / torchaudio | 2.9.1 | `scripts/requirements.txt` |
@@ -211,14 +220,14 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 | **Pipeline** | notebook | 7.6.6 | `scripts/requirements.txt` |
 | **Testes** | pytest | 8.4.2 (pipeline), 8.* (servidor) | `scripts/requirements.txt`, `server/requirements.txt` |
 | **Sistema** | ffmpeg | 8.x (brew) | `brew install ffmpeg` |
-| **Sistema** | Servidor LLM | — | llama.cpp, LM Studio, Ollama local/cloud ou OpenRouter, conforme o perfil ativo |
+| **Sistema** | Servidor LLM | — | llama.cpp, LM Studio, Ollama local/cloud, OpenRouter ou provider `games`, conforme o perfil ativo |
 | **Sistema** | Chrome | — | Extensão MV3 |
 | **Sistema** | HuggingFace token | — | `.env` (`HUGGINGFACE_TOKEN=`) |
 | **Orquestração** | OpenWork Desktop / OpenCode CLI | — | Skills + automações (ver nota acima) |
 
-**Modelo de notas ativo:** perfil `llama-cpp`, modelo `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Os modelos dos perfis alternativos são definidos em `llm.providers` no `config.yaml`.
+**Modelo de notas ativo:** perfil `llama-cpp`, modelo `qwen4-35b-a3b-q4_k_m`. Os modelos dos perfis alternativos, incluindo `games`, são definidos em `llm.providers` no `config.yaml`.
 
-**Modelos do Whisper:** o padrão atual é `small`. O `faster-whisper` também aceita modelos como `tiny`, `base`, `medium`, `large-v3`, `turbo` e variantes compatíveis; o idioma de transcrição do pipeline está fixado em português. Configure em `whisper.model` no `config.yaml`.
+**Modelos do Whisper:** o padrão atual é `turbo` (alias de `large-v3-turbo`). O `faster-whisper` também aceita modelos como `tiny`, `base`, `small`, `medium`, `large-v3` e variantes compatíveis; o idioma de transcrição do pipeline está fixado em português. Configure em `whisper.model` no `config.yaml`.
 
 ---
 
@@ -226,14 +235,15 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 
 | Chave | Descrição | Padrão |
 |---|---|---|
-| `whisper.model` | ID de modelo aceito pelo `faster-whisper` | `small` |
+| `whisper.model` | ID de modelo aceito pelo `faster-whisper` | `turbo` |
 | `diarizacao.min_speakers` / `max_speakers` | Limites de falantes (null = automático) | `null` |
-| `llm.active` | Perfil ativo: `llama-cpp`, `ollama-local`, `ollama-cloud`, `llm-studio` ou `openrouter` | `llama-cpp` |
-| `llm.providers.llama-cpp` | llama.cpp compatível com OpenAI: URL e modelo padrão | `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` |
+| `llm.active` | Perfil ativo: `llama-cpp`, `ollama-local`, `ollama-cloud`, `llm-studio`, `openrouter` ou `games` | `llama-cpp` |
+| `llm.providers.llama-cpp` | llama.cpp compatível com OpenAI: URL e modelo padrão | `qwen4-35b-a3b-q4_k_m` |
 | `llm.providers.ollama-local` | Ollama local: URL e modelo | `qwen3.6:35b-a3b-q4_K_M` |
 | `llm.providers.ollama-cloud` | Ollama Cloud: URL, modelo, chave, tokens e raciocínio | `glm-5.3-flash:cloud` |
 | `llm.providers.llm-studio` | LM Studio: URL e modelo compatíveis com OpenAI | `qwen3.8-27b-splash` |
 | `llm.providers.openrouter` | OpenRouter: URL, modelo, chave, tokens e tentativas | `MiMo-V2.6-Flash` |
+| `llm.providers.games` | Servidor llama.cpp separado para o provider de jogos | `qwen3-6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` |
 | `limpeza.dias_retencao_audio` | Dias de retenção dos áudios | `5` |
 
 ---
