@@ -13,6 +13,19 @@ Captura o áudio de reuniões e videoaulas pelo Chrome (aba + microfone), transc
 - Mudanças planejadas, em andamento e concluídas: `ROADMAP.md`
 - Skills operacionais: `.opencode/skills/*/SKILL.md`
 
+## Governança da documentação
+
+Toda melhoria, correção de bug ou troca de ferramenta/dependência que altere o produto deve atualizar a documentação antes de ser considerada concluída:
+
+1. `mapa.md`: atualize scripts, skills, arquivos, ferramentas ou fluxos técnicos afetados.
+2. `README.md`: atualize instalação, configuração, uso ou comportamento visível afetado.
+3. `ROADMAP.md`: registre a mudança no histórico de evolução com ID único, data, status, motivo, implementação e validação.
+4. Confira a coerência entre os quatro documentos antes da validação final.
+
+Alterações puramente internas, sem efeito no produto ou na forma de operá-lo, podem ser registradas somente no histórico do `ROADMAP.md` quando houver valor de rastreabilidade.
+
+O `ROADMAP.md` é um histórico permanente da evolução do produto: mudanças concluídas devem permanecer registradas mesmo quando novas tarefas forem adicionadas.
+
 ## Governança das skills
 
 Fonte canônica de manutenção: `.opencode/skills/{skill}/SKILL.md`.
