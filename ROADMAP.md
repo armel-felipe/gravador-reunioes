@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-014 — Governança documental para evolução do produto
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-10
+- **Concluída em:** 2026-12-10
+- **Motivo:** Mudanças de código, correções e trocas de ferramentas precisavam de uma regra explícita para manter `AGENTS.md`, `mapa.md`, `README.md` e `ROADMAP.md` consistentes.
+- **Implementação:** `AGENTS.md` passou a exigir a atualização documental antes da conclusão de mudanças funcionais; `mapa.md` e `README.md` passaram a explicar as responsabilidades de cada documento; o roadmap passou a declarar explicitamente seu papel como histórico permanente.
+- **Validação:** referências cruzadas conferidas nos quatro documentos; alterações de código e material gerado não foram necessárias.
+
 ### R-013 — Speaker do microfone e absorção de fragmentos
 - **Prioridade:** 🔴 Alta
 - **Status:** 🔨 Em andamento (código concluído; notas do evento de 24/11 pendentes)
@@ -178,6 +187,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-10 | R-014 | ✅ Concluída (governança documental obrigatória e roadmap como histórico permanente) |
 | 2026-10-21 | R-011 | ✅ Concluída (job local desacoplado por solicitação, status/retomada e sem agendamento) |
 | 2026-09-10 | R-008 | Criada (solução híbrida launchd + OpenWork — planejada, aguardando validação em uso real) |
 | 2026-09-10 | R-007 | ✅ Concluída (map-reduce: 26min → 3.5min, -87%) |
