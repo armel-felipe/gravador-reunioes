@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-015 — Processamento PCM independente da saída física
+- **Prioridade:** 🔴 Alta
+- **Status:** 🔨 Em andamento (código concluído; validação manual do popup bloqueada pelo Chrome isolado)
+- **Criada em:** 2026-12-10
+- **Concluída em:** —
+- **Motivo:** A extensão usava o mesmo `AudioContext` para processar PCM e reproduzir a aba. Quando a saída HDMI/DisplayPort falhava no CoreAudio, a gravação também era interrompida.
+- **Implementação:** `extension/offscreen.js` passou a usar `AudioContext({ sinkId: { type: "none" } })` para o processamento e um contexto separado, best-effort, para a reprodução da aba. Falhas de criação, retomada ou execução da reprodução não enviam `capture:fatal-error`; a limpeza fecha os dois contextos.
+- **Validação:** 55 testes Node e 182 testes Python passaram, com 1 teste Python ignorado; testes de regressão cobrem sink silencioso, reprodução separada, falha da saída sem encerramento da sessão e limpeza dos contextos. A validação manual do popup foi bloqueada pelo perfil Chrome isolado (`Extensions.triggerAction` recusou o alvo), portanto a captura real ainda precisa ser confirmada em uma sessão Chrome normal.
+
 ### R-014 — Governança documental para evolução do produto
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída

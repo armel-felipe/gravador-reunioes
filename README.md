@@ -9,6 +9,7 @@ Grava o áudio de reuniões e videoaulas no navegador (Google Meet, Teams web, Z
 ## ✨ Funcionalidades
 
 - 🎙️ **Gravação no navegador** — captura o áudio da aba (participantes, vídeo) + seu microfone, mixados em um único arquivo
+- 🔊 **Áudio resiliente** — o PCM é processado em um contexto silencioso, separado da reprodução da aba; se a saída física (HDMI/DisplayPort/USB) falhar, a gravação continua e somente a reprodução pode ser perdida
 - 🟥 **Painel flutuante de gravação** — exibe o tempo e o botão **Parar** na aba gravada; pode ser arrastado para qualquer posição, reposicionado com as setas e mantém a posição entre gravações e tamanhos de janela
 - 📝 **Transcrição** — Whisper (faster-whisper, local) com timestamps
 - 👥 **Diarização de vozes** — `pyannote/speaker-diarization-community-1` separa os falantes automaticamente ("Falante 1", "Falante 2"...)
@@ -153,6 +154,8 @@ Depois da instalação do host, o popup mostra o estado do servidor e oferece **
 O arquivo é salvo como `99_material/2026_09_09_14_30_reuniao_orcamento_ana/audio/2026_09_09_14_30_reuniao_orcamento_ana.wav` (data/hora + nome, agrupado por evento).
 
 O painel começa centralizado no alto da página, permanece dentro dos limites visíveis e salva sua posição normalizada no armazenamento local da extensão. Assim, a posição é restaurada mesmo quando o tamanho da janela muda. Se a extensão for recarregada durante uma gravação, o painel é reinjetado quando necessário; ao parar, ele é removido das abas.
+
+O processamento da captura não depende da saída de som selecionada no macOS. A extensão usa um contexto de áudio silencioso para gerar o PCM e tenta reproduzir o áudio da aba em um contexto separado. Portanto, uma falha de uma saída física pode deixar a reprodução inaudível, mas não deve interromper a gravação. Se o próprio Chrome não conseguir criar o stream de `tabCapture`, essa falha ocorre antes dessa separação e continua sendo reportada como falha de captura.
 
 ### 2. Processar (transcrever + diarizar + notas)
 

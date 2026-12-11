@@ -172,7 +172,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | `popup.html` / `popup.js` | Estado do servidor, ligar/desligar com confirmação e gravação |
 | `server-control.js` | Estados e polling do health check |
 | `background.js` | Coordena gravação, parada segura e mensagens Native Messaging |
-| `offscreen.html` / `offscreen.js` | Página oculta que de fato captura (única com acesso a `mediaDevices`/`AudioContext`): captura aba + microfone, usa `AudioWorkletNode` (API moderna) e envia PCM16 via WebSocket |
+| `offscreen.html` / `offscreen.js` | Página oculta que de fato captura (única com acesso a `mediaDevices`/`AudioContext`): captura aba + microfone, usa um `AudioContext` silencioso (`sinkId: { type: "none" }`) para `AudioWorkletNode`/PCM16 e um segundo contexto best-effort para reproduzir a aba; falha da saída física não encerra a gravação |
 | `worklet.js` | Processador de áudio (AudioWorklet): converte Float32 → PCM16 (acumulando 4096 samples) em thread própria e envia ao offscreen via `port.postMessage()` |
 | `toaster-content.js` | Content script: injeta o controle flutuante (toast) na página — ponto vermelho, timer e botão Parar no canto inferior direito |
 | `icons/` | Ícones 16/48/128 |
