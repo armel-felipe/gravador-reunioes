@@ -19,7 +19,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 - **Concluída em:** 2026-12-11
 - **Motivo:** Consultar `status` repetidamente no chat dificultava acompanhar transcrições e notas longas em execução.
 - **Implementação:** O FastAPI passou a servir `/painel`, `/api/jobs` e artefatos locais de leitura. `scripts/job_status.py` compartilha a reconciliação com `launchd`, prioriza jobs ativos, limita a 20 e isola manifestos inválidos. O HTML/CSS/JS nativo atualiza a cada 3 segundos, diferencia revisão de falantes, falhas e `completed_with_errors`, e preserva o último conteúdo durante falhas transitórias.
-- **Validação:** 193 testes Python passaram, 1 foi ignorado e 55 testes Node passaram; a API, segurança de caminhos, estados e contrato dos assets foram cobertos, com captura visual desktop e mobile.
+- **Validação:** 194 testes Python passaram, 1 foi ignorado e 55 testes Node passaram; a API, segurança de caminhos, estados e contrato dos assets foram cobertos, com captura visual desktop e mobile.
 
 ### R-015 — Processamento PCM independente da saída física
 - **Prioridade:** 🔴 Alta
