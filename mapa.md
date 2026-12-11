@@ -142,6 +142,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | `limpar.py` | Lógica pura de limpeza (testável, usada pelo `05_limpar.py`) |
 | `pendentes.py` | Lógica de listagem de pendentes (testável, usada pelo `06_pendentes.py`) |
 | `processamento.py` | Manifestos, locks por evento, validação de etapas, logs e worker sequencial dos jobs locais |
+| `job_status.py` | Leitura resiliente, reconciliação com `launchd` e ordenação dos jobs para CLI e painel |
 | `test_processamento.py` | Testes de persistência, retomada, lotes, status e submissão do launchd |
 | `test_alinhar.py` | Testes do alinhamento |
 | `test_notas.py` | Testes de prompts, lista de participantes e geração de notas |
@@ -157,9 +158,12 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 | Arquivo | Função |
 |---|---|
-| `main.py` | API FastAPI: `GET /health` e WebSocket `/ws`. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
+| `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
+| `dashboard.py` | Painel somente leitura: `GET /painel`, `GET /api/jobs` e rotas seguras para transcrição/notas; limita a 20 jobs e isola manifestos inválidos |
+| `dashboard/` | `index.html`, `dashboard.css` e `dashboard.js`; interface responsiva com polling de 3 segundos e estados de conexão, vazio, erro e conclusão |
 | `audio_store.py` | `AudioStore`: salva os brutos (`.pcm` de cada canal em `bruto/`) e mixa em `.wav` 16kHz mono via ffmpeg |
 | `test_audio_store.py` | Teste do fluxo de armazenamento + mixagem |
+| `test_dashboard.py` | Testes da API, links de artefatos, segurança de caminhos e contrato dos assets |
 | `requirements.txt` | Dependências do servidor (fastapi, uvicorn, websockets, pytest) |
 
 ---
@@ -220,6 +224,9 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
     ├─ mapear_microfone.py → mapa_voz.json (speaker do microfone ou unknown)
     ├─ 03_alinhar.py      → <evento>/transcricoes/<evento>.md (diarizado e mapeado)
     └─ 04_notas.py        → <evento>/notas/<evento>.md (resumo + plano de ação)
+    │
+    ▼
+[Painel] http://127.0.0.1:8765/painel → acompanha jobs e abre artefatos (polling 3s)
     │
     ▼
 [Automação diária 08:00] skill limpar-material → apaga áudios > 30 dias

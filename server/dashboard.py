@@ -1,0 +1,140 @@
+"""Local read-only dashboard for durable processing jobs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
+
+from scripts.job_status import list_recent_job_statuses, load_confined_job
+from scripts.processamento import (
+    _material_root,
+    stage_output_path,
+    validate_stage_output,
+    validate_event_name,
+)
+
+
+ARTIFACT_STAGES = {
+    "transcricao": "alinhar",
+    "notas": "notas",
+}
+DASHBOARD_DIR = Path(__file__).with_name("dashboard")
+
+
+def _artifact_path(project_root: Path, event: str, artifact: str) -> Path:
+    if artifact not in ARTIFACT_STAGES:
+        raise HTTPException(status_code=404, detail="artefato desconhecido")
+
+    try:
+        event = validate_event_name(event)
+        material_root = _material_root(project_root).resolve()
+        event_dir = material_root / event
+        if event_dir.is_symlink():
+            raise ValueError("evento em link simbólico")
+        resolved_event = event_dir.resolve()
+        if not resolved_event.is_relative_to(material_root):
+            raise ValueError("evento fora do material")
+
+        candidate = stage_output_path(
+            project_root, event, ARTIFACT_STAGES[artifact]
+        )
+        resolved_candidate = candidate.resolve()
+        if not resolved_candidate.is_relative_to(resolved_event):
+            raise ValueError("artefato fora do evento")
+        if not resolved_candidate.is_relative_to(material_root):
+            raise ValueError("artefato fora do material")
+    except (OSError, TypeError, ValueError):
+        raise HTTPException(status_code=404, detail="artefato não encontrado")
+
+    try:
+        valid = validate_stage_output(
+            ARTIFACT_STAGES[artifact], resolved_candidate
+        )
+    except (OSError, UnicodeDecodeError, ValueError):
+        valid = False
+    if not valid:
+        raise HTTPException(status_code=404, detail="artefato não encontrado")
+    return resolved_candidate
+
+
+def _artifact_url(job_id: str, event: str, artifact: str) -> str:
+    return (
+        f"/api/jobs/{quote(job_id, safe='')}/events/"
+        f"{quote(event, safe='')}/artifacts/{artifact}"
+    )
+
+
+def _enrich_jobs(project_root: Path, jobs: list[dict], warnings: list[str]) -> list[dict]:
+    enriched = []
+    for job in jobs:
+        view = dict(job)
+        artifacts_by_event = {}
+        for event in job.get("events", []):
+            if not isinstance(event, str):
+                warnings.append(f"evento inválido no job {job.get('job_id', '?')}")
+                continue
+            available = {}
+            for artifact in ARTIFACT_STAGES:
+                try:
+                    _artifact_path(project_root, event, artifact)
+                except HTTPException:
+                    continue
+                available[artifact] = _artifact_url(
+                    job["job_id"], event, artifact
+                )
+            if available:
+                artifacts_by_event[event] = available
+        view["artifacts_by_event"] = artifacts_by_event
+        enriched.append(view)
+    return enriched
+
+
+def create_dashboard_router(project_root: Path) -> APIRouter:
+    project_root = Path(project_root).resolve()
+    router = APIRouter()
+
+    @router.get("/api/jobs")
+    async def jobs():
+        result = await run_in_threadpool(list_recent_job_statuses, project_root)
+        result["jobs"] = _enrich_jobs(
+            project_root, result["jobs"], result["warnings"]
+        )
+        return result
+
+    @router.get("/api/jobs/{job_id}/events/{event}/artifacts/{artifact}")
+    async def artifact(job_id: str, event: str, artifact: str):
+        try:
+            job = load_confined_job(project_root, job_id)
+        except (OSError, TypeError, ValueError, UnicodeDecodeError):
+            raise HTTPException(status_code=404, detail="job não encontrado")
+        if event not in job.get("events", []):
+            raise HTTPException(status_code=404, detail="evento não encontrado")
+        path = _artifact_path(project_root, event, artifact)
+        return FileResponse(path)
+
+    @router.get("/painel")
+    async def dashboard():
+        return FileResponse(DASHBOARD_DIR / "index.html", media_type="text/html")
+
+    @router.get("/painel/dashboard.css")
+    async def dashboard_css():
+        return FileResponse(DASHBOARD_DIR / "dashboard.css", media_type="text/css")
+
+    @router.get("/painel/dashboard.js")
+    async def dashboard_js():
+        return FileResponse(
+            DASHBOARD_DIR / "dashboard.js",
+            media_type="application/javascript",
+        )
+
+    return router
+
+
+def create_dashboard_app(project_root: Path) -> FastAPI:
+    app = FastAPI()
+    app.include_router(create_dashboard_router(project_root))
+    return app

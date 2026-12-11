@@ -23,9 +23,14 @@ from processamento import (
     validate_model_override,
     validate_participants,
 )
+from job_status import effective_job_status, list_recent_job_statuses
 
 
 ROOT = Path(__file__).resolve().parent.parent
+# Compatibilidade para consumidores que importavam o helper privado do CLI.
+_effective_status = effective_job_status
+
+
 def _pending_events(project_root):
     return eventos_pendentes(str(_material_root(project_root)))
 
@@ -39,23 +44,6 @@ def _submit(project_root, events, participants_by_event, model_override, command
     )
     launched = launch_job(project_root, job["job_id"], command_runner=command_runner)
     return {"job_id": launched["job_id"], "status": launched["status"], "events": events}
-
-
-def _effective_status(project_root, job, command_runner):
-    if job.get("status") not in {"queued", "running"} or not job.get("launch_label"):
-        return job
-    check = command_runner(
-        ["/bin/launchctl", "list", job["launch_label"]],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if check.returncode != 0:
-        view = dict(job)
-        view["status"] = "interrupted"
-        view["status_note"] = "job não está registrado no launchd; use resume para retomá-lo"
-        return view
-    return job
 
 
 def _resume_job(project_root, job_id, command_runner, speaker_map=None, event=None):
@@ -215,13 +203,21 @@ def main(argv=None, project_root=None, command_runner=None):
             return 0
 
         if args.action == "status":
-            jobs = [get_job_status(project_root, args.job_id)] if args.job_id else list_jobs(project_root)
-            result = [_effective_status(project_root, job, command_runner) for job in jobs]
-            if not args.job_id:
-                result.sort(key=lambda job: job.get("created_at", ""), reverse=True)
-                result.sort(key=lambda job: 0 if job["status"] in {"queued", "running"} else 1)
-                result = result[:20]
-            print(json.dumps({"jobs": result}, ensure_ascii=False, indent=2))
+            if args.job_id:
+                result = {
+                    "jobs": [
+                        effective_job_status(
+                            project_root,
+                            get_job_status(project_root, args.job_id),
+                            command_runner=command_runner,
+                        )
+                    ]
+                }
+            else:
+                result = list_recent_job_statuses(
+                    project_root, command_runner=command_runner
+                )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
 
         if args.action == "resume":
