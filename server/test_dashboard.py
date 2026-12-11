@@ -66,6 +66,45 @@ def test_jobs_api_inclui_artifacts_e_warnings_sem_quebrar_lista(tmp_path):
     assert any("bad.json" in warning for warning in payload["warnings"])
 
 
+def test_jobs_api_oculta_evento_concluido_sem_audio_com_notas_validas(tmp_path):
+    _project(tmp_path)
+    _job(tmp_path, "completed")
+    notes = stage_output_path(tmp_path, EVENT, "notas")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("# notas concluídas\n", encoding="utf-8")
+    (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").unlink()
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    assert response.json()["jobs"] == []
+
+
+def test_jobs_api_mantem_evento_sem_audio_sem_notas(tmp_path):
+    _project(tmp_path)
+    _job(tmp_path, "completed")
+    (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").unlink()
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    assert response.json()["jobs"][0]["events"] == [EVENT]
+
+
+def test_jobs_api_mantem_job_ativo_sem_audio_mesmo_com_notas(tmp_path):
+    _project(tmp_path)
+    _job(tmp_path, "running")
+    notes = stage_output_path(tmp_path, EVENT, "notas")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("# notas\n", encoding="utf-8")
+    (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").unlink()
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    assert response.json()["jobs"][0]["events"] == [EVENT]
+
+
 def test_artifacts_sao_servidos_apenas_para_job_evento_e_tipo_conhecidos(tmp_path):
     _project(tmp_path)
     job = _job(tmp_path)

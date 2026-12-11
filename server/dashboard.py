@@ -22,6 +22,7 @@ ARTIFACT_STAGES = {
     "transcricao": "alinhar",
     "notas": "notas",
 }
+ACTIVE_JOB_STATUSES = {"queued", "running", "awaiting_speaker_review"}
 DASHBOARD_DIR = Path(__file__).with_name("dashboard")
 
 
@@ -68,15 +69,64 @@ def _artifact_url(job_id: str, event: str, artifact: str) -> str:
     )
 
 
+def _event_audio_present(project_root: Path, event: str) -> bool:
+    try:
+        event = validate_event_name(event)
+        material_root = _material_root(project_root).resolve()
+        event_dir = material_root / event
+        if event_dir.is_symlink():
+            return False
+        resolved_event = event_dir.resolve()
+        if not resolved_event.is_relative_to(material_root):
+            return False
+
+        audio = event_dir / "audio" / f"{event}.wav"
+        resolved_audio = audio.resolve()
+        if not resolved_audio.is_relative_to(resolved_event):
+            return False
+        if not resolved_audio.is_relative_to(material_root):
+            return False
+        return resolved_audio.is_file()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _hide_archived_event(project_root: Path, job: dict, event: str) -> bool:
+    if job.get("status") in ACTIVE_JOB_STATUSES:
+        return False
+    if _event_audio_present(project_root, event):
+        return False
+    try:
+        _artifact_path(project_root, event, "notas")
+    except HTTPException:
+        return False
+    return True
+
+
 def _enrich_jobs(project_root: Path, jobs: list[dict], warnings: list[str]) -> list[dict]:
     enriched = []
     for job in jobs:
         view = dict(job)
-        artifacts_by_event = {}
+        visible_events = []
         for event in job.get("events", []):
             if not isinstance(event, str):
                 warnings.append(f"evento inválido no job {job.get('job_id', '?')}")
                 continue
+            if not _hide_archived_event(project_root, job, event):
+                visible_events.append(event)
+        if not visible_events:
+            continue
+        view["events"] = visible_events
+        for mapping_name in ("events_state", "participants_by_event"):
+            mapping = job.get(mapping_name)
+            if isinstance(mapping, dict):
+                view[mapping_name] = {
+                    event: mapping[event]
+                    for event in visible_events
+                    if event in mapping
+                }
+        artifacts_by_event = {}
+        for event in visible_events:
             available = {}
             for artifact in ARTIFACT_STAGES:
                 try:
