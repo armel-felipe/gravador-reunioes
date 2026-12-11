@@ -536,6 +536,7 @@ function criarAmbienteDeContextosSeparados({ falharReproducao = false } = {}) {
       this.options = options;
       this.sampleRate = 48000;
       this.state = "running";
+      this.closeCount = 0;
       this.listeners = new Map();
       this.destination = { context: this };
       this.audioWorklet = { addModule: async () => {} };
@@ -549,7 +550,10 @@ function criarAmbienteDeContextosSeparados({ falharReproducao = false } = {}) {
     }
 
     async resume() {}
-    async close() { this.state = "closed"; }
+    async close() {
+      this.closeCount += 1;
+      this.state = "closed";
+    }
 
     createMediaStreamSource(stream) {
       const source = {
@@ -673,4 +677,23 @@ test("falha da saída física não encerra a gravação", async () => {
   assert.equal(ambiente.tentativasDeReproducao, 1);
   assert.equal(ambiente.mensagensServidor.some((mensagem) => mensagem.type === "start"), true);
   assert.deepEqual(ambiente.mensagensRuntime, []);
+});
+
+test("fecha o contexto de reprodução ao parar a gravação", async () => {
+  const ambiente = criarAmbienteDeContextosSeparados();
+  await new Promise((resolve) => {
+    ambiente.runtimeListener(
+      { type: "start", nome: "teste_parada_reproducao", streamId: "stream-id", comMic: false },
+      {},
+      resolve,
+    );
+  });
+
+  const resposta = await new Promise((resolve) => {
+    ambiente.runtimeListener({ type: "stop-offscreen" }, {}, resolve);
+  });
+
+  assert.equal(resposta.ok, true);
+  assert.equal(ambiente.contextos[0].closeCount, 1);
+  assert.equal(ambiente.contextos[1].closeCount, 1);
 });

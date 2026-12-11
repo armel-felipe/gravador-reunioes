@@ -5,9 +5,19 @@ let tabStream = null;
 let micStream = null;
 let workletNodes = [];
 let ctx = null;
+let playbackCtx = null;
 let stopPromise = null;
 let sessionStarted = false;
 let audioFailurePromise = null;
+
+async function fecharContexto(contexto) {
+  if (!contexto || contexto.state === "closed") return;
+  try {
+    await contexto.close();
+  } catch (e) {
+    // O contexto pode já ter sido fechado pelo renderer.
+  }
+}
 
 function interromperPorFalhaAudio() {
   if (audioFailurePromise) return audioFailurePromise;
@@ -15,6 +25,7 @@ function interromperPorFalhaAudio() {
   audioFailurePromise = (async () => {
     const currentWs = ws;
     const currentCtx = ctx;
+    const currentPlaybackCtx = playbackCtx;
     const error = "Falha no dispositivo ou no processamento de áudio. A gravação foi interrompida.";
 
     if (tabStream) tabStream.getTracks().forEach((track) => track.stop());
@@ -24,6 +35,7 @@ function interromperPorFalhaAudio() {
     workletNodes = [];
     ws = null;
     ctx = null;
+    playbackCtx = null;
 
     if (currentWs && currentWs.readyState < WebSocket.CLOSING) {
       if (currentWs.readyState === WebSocket.OPEN && sessionStarted) {
@@ -33,13 +45,8 @@ function interromperPorFalhaAudio() {
     }
     sessionStarted = false;
 
-    if (currentCtx && currentCtx.state !== "closed") {
-      try {
-        await currentCtx.close();
-      } catch (e) {
-        // O contexto pode já ter sido fechado pelo renderer.
-      }
-    }
+    await fecharContexto(currentCtx);
+    await fecharContexto(currentPlaybackCtx);
 
     try {
       await chrome.runtime.sendMessage({ type: "capture:fatal-error", error });
@@ -72,6 +79,37 @@ function sendPcmToServer(channel, pcmBuffer, startFrame) {
     start_frame: startFrame,
     data: btoa(bin),
   }));
+}
+
+async function iniciarReproducaoDaAba(stream) {
+  let contexto;
+  try {
+    contexto = new AudioContext();
+    playbackCtx = contexto;
+    const source = contexto.createMediaStreamSource(stream);
+    const gain = contexto.createGain();
+    gain.gain.value = 1;
+    source.connect(gain);
+    gain.connect(contexto.destination);
+
+    const registrarFalha = () => {
+      if (playbackCtx !== contexto || contexto.state === "closed") return;
+      globalThis.console?.warn("A reprodução da aba foi desativada; a gravação continua.");
+      playbackCtx = null;
+      void fecharContexto(contexto);
+    };
+    contexto.addEventListener("error", registrarFalha);
+    contexto.addEventListener("statechange", () => {
+      if (contexto.state !== "running" && contexto.state !== "closed") {
+        registrarFalha();
+      }
+    });
+    await contexto.resume();
+  } catch (e) {
+    if (playbackCtx === contexto) playbackCtx = null;
+    await fecharContexto(contexto);
+    globalThis.console?.warn("Não foi possível reproduzir a aba; a gravação continua.");
+  }
 }
 
 async function sendAudio(channel, stream, volume) {
@@ -142,7 +180,7 @@ async function startRecording(nome, streamId, comMic) {
 
     // Prepara e ativa o relógio de áudio antes de abrir uma sessão persistente.
     // Um AudioContext suspenso não chama o AudioWorklet e enviaria zero chunks.
-    ctx = new AudioContext();
+    ctx = new AudioContext({ sinkId: { type: "none" } });
     const contextoAudio = ctx;
     const aoFalharAudio = () => {
       if (stopPromise) return;
@@ -203,6 +241,7 @@ async function startRecording(nome, streamId, comMic) {
     if (comMic) {
       await sendAudio("mic", micStream, 0);
     }
+    await iniciarReproducaoDaAba(tabStream);
     return { ok: true };
   } catch (e) {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -220,8 +259,11 @@ async function startRecording(nome, streamId, comMic) {
     if (ctx) {
       const contextoParaFechar = ctx;
       ctx = null;
-      await contextoParaFechar.close();
+      await fecharContexto(contextoParaFechar);
     }
+    const contextoDeReproducao = playbackCtx;
+    playbackCtx = null;
+    await fecharContexto(contextoDeReproducao);
     sessionStarted = false;
     throw e;
   }
@@ -234,6 +276,7 @@ function stopRecording() {
 
   stopPromise = (async () => {
     const currentWs = ws;
+    const currentPlaybackCtx = playbackCtx;
     if (tabStream) tabStream.getTracks().forEach((t) => t.stop());
     if (micStream) micStream.getTracks().forEach((t) => t.stop());
     if (currentWs && currentWs.readyState === WebSocket.OPEN) {
@@ -253,11 +296,14 @@ function stopRecording() {
     workletNodes = [];
     ws = null;
     sessionStarted = false;
+    playbackCtx = null;
     if (ctx) {
       const contextoParaFechar = ctx;
       ctx = null;
-      contextoParaFechar.close();
+      await fecharContexto(contextoParaFechar);
     }
+    playbackCtx = null;
+    await fecharContexto(currentPlaybackCtx);
     return { ok: true };
   })();
 
