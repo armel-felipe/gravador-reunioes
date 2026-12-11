@@ -11,6 +11,7 @@ import yaml
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from server.audio_store import AudioStore
+from server.dashboard import create_dashboard_router
 
 ROOT = Path(__file__).resolve().parent.parent
 # Nome digitado no popup: aceita letras, números, espaços, hífens, underscores e acentos.
@@ -38,6 +39,7 @@ def load_config() -> dict:
 
 
 app = FastAPI()
+app.include_router(create_dashboard_router(ROOT))
 # O AudioStore cria 99_material/<evento>/audio/ com bruto/ e o wav mixado.
 CONFIG = load_config()
 AUDIO_DIR = Path(CONFIG["caminhos"]["material_dir"])

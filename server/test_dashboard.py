@@ -1,0 +1,114 @@
+import json
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from scripts.processamento import create_job, save_job, stage_output_path
+from server.dashboard import create_dashboard_app
+
+
+EVENT = "2026_10_21_09_00_reuniao"
+
+
+def _project(tmp_path):
+    (tmp_path / "config.yaml").write_text(
+        'caminhos:\n  material_dir: "99_material"\n',
+        encoding="utf-8",
+    )
+    audio = tmp_path / "99_material" / EVENT / "audio"
+    audio.mkdir(parents=True)
+    (audio / f"{EVENT}.wav").write_bytes(b"fixture")
+    return tmp_path
+
+
+def _job(tmp_path, status="completed"):
+    job = create_job(
+        tmp_path,
+        [EVENT],
+        participants_by_event={EVENT: ["Ana", "Bruno"]},
+    )
+    job["status"] = status
+    save_job(tmp_path, job)
+    return job
+
+
+def _client(tmp_path):
+    return TestClient(create_dashboard_app(tmp_path))
+
+
+def test_jobs_api_inclui_artifacts_e_warnings_sem_quebrar_lista(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path, "completed_with_errors")
+    transcription = stage_output_path(tmp_path, EVENT, "alinhar")
+    notes = stage_output_path(tmp_path, EVENT, "notas")
+    transcription.parent.mkdir(parents=True, exist_ok=True)
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    transcription.write_text("# transcrição\n", encoding="utf-8")
+    notes.write_text("# notas\n", encoding="utf-8")
+    jobs_dir = tmp_path / "99_material/.processamento/jobs"
+    (jobs_dir / "bad.json").write_text("{", encoding="utf-8")
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["jobs"][0]["status"] == "completed_with_errors"
+    assert payload["jobs"][0]["artifacts_by_event"][EVENT] == {
+        "transcricao": f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao",
+        "notas": f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/notas",
+    }
+    assert any("bad.json" in warning for warning in payload["warnings"])
+
+
+def test_artifacts_sao_servidos_apenas_para_job_evento_e_tipo_conhecidos(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription = stage_output_path(tmp_path, EVENT, "alinhar")
+    transcription.parent.mkdir(parents=True, exist_ok=True)
+    transcription.write_text("# conteúdo seguro\n", encoding="utf-8")
+    client = _client(tmp_path)
+
+    response = client.get(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao"
+    )
+
+    assert response.status_code == 200
+    assert response.text == "# conteúdo seguro\n"
+    assert client.get(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/desconhecido"
+    ).status_code == 404
+    assert client.get(
+        f"/api/jobs/{job['job_id']}/events/../artifacts/transcricao"
+    ).status_code in {404, 400}
+    assert client.get(
+        f"/api/jobs/{job['job_id']}/events/outro/artifacts/transcricao"
+    ).status_code == 404
+
+
+def test_painel_retorna_html_com_contrato_basico(tmp_path):
+    _project(tmp_path)
+
+    response = _client(tmp_path).get("/painel")
+
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    assert 'id="jobs"' in response.text
+    assert 'id="connection-status"' in response.text
+    assert "dashboard.js" in response.text
+    assert "dashboard.css" in response.text
+
+
+def test_painel_assets_e_script_de_atualizacao(tmp_path):
+    _project(tmp_path)
+    client = _client(tmp_path)
+
+    css = client.get("/painel/dashboard.css")
+    script = client.get("/painel/dashboard.js")
+
+    assert css.status_code == 200
+    assert script.status_code == 200
+    assert "3000" in script.text
+    assert "/api/jobs" in script.text

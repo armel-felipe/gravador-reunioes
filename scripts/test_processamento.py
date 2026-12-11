@@ -26,6 +26,7 @@ from processamento import (
     validate_event_name,
     validate_stage_output,
 )
+from job_status import effective_job_status, list_recent_job_statuses
 import importlib.util
 
 CLI_SPEC = importlib.util.spec_from_file_location(
@@ -150,6 +151,85 @@ def test_get_job_status_reads_manifest_without_side_effects(tmp_path):
 
     assert result["job_id"] == job["job_id"]
     assert manifest_path.read_bytes() == before
+
+
+def test_list_recent_job_statuses_reconciles_workers_and_isolates_bad_manifests(
+    tmp_path,
+):
+    project_with_event(tmp_path)
+    active = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    active["status"] = "running"
+    active["launch_label"] = "com.example.active"
+    save_job(tmp_path, active)
+    (tmp_path / "99_material/.processamento/jobs/bad.json").write_text(
+        "{incompleto", encoding="utf-8"
+    )
+    (tmp_path / "99_material/.processamento/jobs/partial.json").write_text(
+        json.dumps({"status": "queued"}), encoding="utf-8"
+    )
+
+    class MissingLaunchd:
+        returncode = 1
+
+    def fake_runner(*_args, **_kwargs):
+        return MissingLaunchd()
+
+    result = list_recent_job_statuses(tmp_path, command_runner=fake_runner)
+
+    assert len(result["jobs"]) == 1
+    assert result["jobs"][0]["job_id"] == active["job_id"]
+    assert result["jobs"][0]["status"] == "interrupted"
+    assert len(result["warnings"]) == 2
+    assert any("bad.json" in warning for warning in result["warnings"])
+    assert any("partial.json" in warning for warning in result["warnings"])
+
+
+def test_list_recent_job_statuses_prioritizes_active_jobs_and_limits_to_twenty(
+    tmp_path,
+):
+    project_with_event(tmp_path)
+    jobs_dir = tmp_path / "99_material/.processamento/jobs"
+    for index in range(21):
+        job = _create_job(tmp_path, [f"2026_10_21_09_00_reuniao"])
+        (jobs_dir / f"{job['job_id']}.json").unlink()
+        job["job_id"] = f"{index:032x}"
+        job["status"] = "completed"
+        job["created_at"] = f"2026-10-21T00:{index:02d}:00+00:00"
+        jobs_dir.joinpath(f"{job['job_id']}.json").write_text(
+            json.dumps(job), encoding="utf-8"
+        )
+    active = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    (jobs_dir / f"{active['job_id']}.json").unlink()
+    active["status"] = "queued"
+    active["created_at"] = "2020-01-01T00:00:00+00:00"
+    jobs_dir.joinpath(f"{active['job_id']}.json").write_text(
+        json.dumps(active), encoding="utf-8"
+    )
+
+    result = list_recent_job_statuses(
+        tmp_path,
+        command_runner=lambda *_args, **_kwargs: type(
+            "Result", (), {"returncode": 0}
+        )(),
+    )
+
+    assert len(result["jobs"]) == 20
+    assert result["jobs"][0]["job_id"] == active["job_id"]
+    assert all(job["status"] != "queued" for job in result["jobs"][1:])
+
+
+def test_effective_job_status_leaves_terminal_job_unchanged(tmp_path):
+    project_with_event(tmp_path)
+    job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    job["status"] = "completed"
+    job["launch_label"] = "com.example.completed"
+
+    def unexpected_runner(*_args, **_kwargs):
+        raise AssertionError("launchctl não deve ser consultado para job concluído")
+
+    assert effective_job_status(
+        tmp_path, job, command_runner=unexpected_runner
+    ) == job
 
 
 def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):

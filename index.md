@@ -166584,7 +166584,8 @@
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-09-draggable-recording-toaster.md">2026-12-09-draggable-recording-toaster.md</a>
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-audio-dual-context.md">2026-12-10-audio-dual-context.md</a>
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-captura-audio-fail-closed.md">2026-12-10-captura-audio-fail-closed.md</a>
-|     |  └── 🧾 <a href="docs/superpowers/plans/2026-12-10-governanca-documentacao.md">2026-12-10-governanca-documentacao.md</a>
+|     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-governanca-documentacao.md">2026-12-10-governanca-documentacao.md</a>
+|     |  └── 🧾 <a href="docs/superpowers/plans/2026-12-11-painel-jobs-live.md">2026-12-11-painel-jobs-live.md</a>
 |     └── 📁 <a href="docs/superpowers/specs">specs/</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-09-09-gravador-reunioes-design.md">2026-09-09-gravador-reunioes-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-10-02-openrouter-notas-design.md">2026-10-02-openrouter-notas-design.md</a>
@@ -166604,7 +166605,8 @@
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-09-draggable-recording-toaster-design.md">2026-12-09-draggable-recording-toaster-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-audio-dual-context-design.md">2026-12-10-audio-dual-context-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-captura-audio-fail-closed-design.md">2026-12-10-captura-audio-fail-closed-design.md</a>
-|        └── 🧾 <a href="docs/superpowers/specs/2026-12-10-governanca-documentacao-design.md">2026-12-10-governanca-documentacao-design.md</a>
+|        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-governanca-documentacao-design.md">2026-12-10-governanca-documentacao-design.md</a>
+|        └── 🧾 <a href="docs/superpowers/specs/2026-12-11-painel-jobs-live-design.md">2026-12-11-painel-jobs-live-design.md</a>
 ├── 📁 <a href="extension">extension/</a>
 |  ├── ⚙️ <a href="extension/.DS_Store">.DS_Store</a>
 |  ├── 📄 <a href="extension/background-server.test.js">background-server.test.js</a>
@@ -166784,6 +166786,7 @@
 |  ├── 📄 <a href="scripts/alinhar.py">alinhar.py</a>
 |  ├── 📄 <a href="scripts/common.py">common.py</a>
 |  ├── 📄 <a href="scripts/fundir.py">fundir.py</a>
+|  ├── 📄 <a href="scripts/job_status.py">job_status.py</a>
 |  ├── 📄 <a href="scripts/limpar.py">limpar.py</a>
 |  ├── 📄 <a href="scripts/mapear_microfone.py">mapear_microfone.py</a>
 |  ├── 📄 <a href="scripts/notas.py">notas.py</a>
@@ -166811,9 +166814,15 @@
 |  |  ├── 📄 <a href="server/__pycache__/main.cpython-312.pyc">main.cpython-312.pyc</a>
 |  |  └── 📄 <a href="server/__pycache__/test_audio_store.cpython-312-pytest-8.4.2.pyc">test_audio_store.cpython-312-pytest-8.4.2.pyc</a>
 |  ├── 📄 <a href="server/audio_store.py">audio_store.py</a>
+|  ├── 📄 <a href="server/dashboard.py">dashboard.py</a>
+|  ├── 📁 <a href="server/dashboard">dashboard/</a>
+|  |  ├── 📄 <a href="server/dashboard/dashboard.css">dashboard.css</a>
+|  |  ├── 📄 <a href="server/dashboard/dashboard.js">dashboard.js</a>
+|  |  └── 🧾 <a href="server/dashboard/index.html">index.html</a>
 |  ├── 📄 <a href="server/main.py">main.py</a>
 |  ├── 🧾 <a href="server/requirements.txt">requirements.txt</a>
-|  └── 📄 <a href="server/test_audio_store.py">test_audio_store.py</a>
+|  ├── 📄 <a href="server/test_audio_store.py">test_audio_store.py</a>
+|  └── 📄 <a href="server/test_dashboard.py">test_dashboard.py</a>
 ├── 📄 <a href="start.sh">start.sh</a>
 └── 📁 <a href="tmp">tmp/</a>
    ├── ⚙️ <a href="tmp/.cadeia_pt03_pt04.done">.cadeia_pt03_pt04.done</a>

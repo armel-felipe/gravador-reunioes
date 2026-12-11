@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Painel de processamento</title>
+    <link rel="stylesheet" href="/painel/dashboard.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <h1>Processamentos</h1>
+          <p class="subtitle">Acompanhe transcrições e notas sem consultar o chat.</p>
+        </div>
+        <div class="toolbar">
+          <span id="connection-status" class="connection pending">Conectando…</span>
+          <button id="refresh" type="button">Atualizar</button>
+        </div>
+      </header>
+
+      <section class="meta" aria-live="polite">
+        <span id="last-updated">Ainda não atualizado</span>
+      </section>
+      <section id="warnings" class="warnings" hidden></section>
+      <section id="jobs" class="jobs" aria-live="polite">
+        <div class="empty">Carregando jobs…</div>
+      </section>
+    </main>
+    <script src="/painel/dashboard.js"></script>
+  </body>
+</html>

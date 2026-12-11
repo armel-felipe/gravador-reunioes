@@ -1,0 +1,84 @@
+"""Resilient, read-only views of durable processing jobs."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+try:
+    from processamento import jobs_root
+except ModuleNotFoundError:  # Imported as scripts.job_status by the FastAPI app.
+    from scripts.processamento import jobs_root
+
+
+ACTIVE_STATUSES = {"queued", "running"}
+
+
+def effective_job_status(
+    project_root: Path,
+    job: dict,
+    command_runner=subprocess.run,
+) -> dict:
+    """Return a job view reconciled with launchd without mutating its manifest."""
+    if job.get("status") not in ACTIVE_STATUSES or not job.get("launch_label"):
+        return job
+
+    check = command_runner(
+        ["/bin/launchctl", "list", job["launch_label"]],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if check.returncode == 0:
+        return job
+
+    view = dict(job)
+    view["status"] = "interrupted"
+    view["status_note"] = "job não está registrado no launchd; use resume para retomá-lo"
+    return view
+
+
+def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
+    root = jobs_root(project_root)
+    if not root.exists():
+        return [], []
+
+    jobs = []
+    warnings = []
+    for path in root.glob("*.json"):
+        try:
+            job = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            warnings.append(f"não foi possível ler {path.name}: {error}")
+            continue
+        if (
+            not isinstance(job, dict)
+            or not isinstance(job.get("job_id"), str)
+            or not job.get("job_id")
+            or not isinstance(job.get("status"), str)
+            or not isinstance(job.get("events"), list)
+        ):
+            warnings.append(f"manifesto incompleto: {path.name}")
+            continue
+        jobs.append(job)
+    return jobs, warnings
+
+
+def list_recent_job_statuses(
+    project_root: Path,
+    command_runner=subprocess.run,
+    limit: int = 20,
+) -> dict:
+    """List recent jobs, isolating malformed manifests from valid results."""
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+        raise ValueError("limite de jobs inválido")
+
+    jobs, warnings = _read_job_manifests(project_root)
+    views = [
+        effective_job_status(project_root, job, command_runner=command_runner)
+        for job in jobs
+    ]
+    views.sort(key=lambda job: job.get("created_at", ""), reverse=True)
+    views.sort(key=lambda job: 0 if job.get("status") in ACTIVE_STATUSES else 1)
+    return {"jobs": views[:limit], "warnings": warnings}
