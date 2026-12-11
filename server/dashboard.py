@@ -174,6 +174,13 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
     async def dashboard_css():
         return FileResponse(DASHBOARD_DIR / "dashboard.css", media_type="text/css")
 
+    @router.get("/painel/dashboard_filters.js")
+    async def dashboard_filters_js():
+        return FileResponse(
+            DASHBOARD_DIR / "dashboard_filters.js",
+            media_type="application/javascript",
+        )
+
     @router.get("/painel/dashboard.js")
     async def dashboard_js():
         return FileResponse(

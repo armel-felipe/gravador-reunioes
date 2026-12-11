@@ -186,9 +186,11 @@ def test_painel_assets_e_script_de_atualizacao(tmp_path):
     client = _client(tmp_path)
 
     css = client.get("/painel/dashboard.css")
+    filters = client.get("/painel/dashboard_filters.js")
     script = client.get("/painel/dashboard.js")
 
     assert css.status_code == 200
+    assert filters.status_code == 200
     assert script.status_code == 200
     assert "3000" in script.text
     assert "/api/jobs" in script.text
