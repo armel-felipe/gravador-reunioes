@@ -41,7 +41,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--warning); outli
 .jobs { display: grid; gap: 14px; }
 .job { background: color-mix(in srgb, var(--surface) 92%, transparent); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .job-head { align-items: start; display: flex; gap: 16px; justify-content: space-between; padding: 18px 20px 14px; }
-.event-name { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.event-name { font-size: 17px; font-weight: 700; margin: 0; overflow-wrap: anywhere; }
 .job-id, .detail, .stage { color: var(--muted); font-size: 12px; }
 .job-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 4px; }
 .state { border-radius: 99px; flex: 0 0 auto; font-size: 12px; font-weight: 700; padding: 5px 9px; }
@@ -52,7 +52,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--warning); outli
 .events { border-top: 1px solid var(--line); padding: 4px 20px 10px; }
 .event { border-bottom: 1px solid #292e39; padding: 12px 0; }
 .event:last-child { border-bottom: 0; }
-.event-title { font-weight: 600; overflow-wrap: anywhere; }
+.event-title { font-size: 15px; font-weight: 600; margin: 0; overflow-wrap: anywhere; }
 .detail { margin-top: 4px; }
 .stage { color: var(--accent); margin-top: 6px; }
 .error { color: var(--danger); margin-top: 6px; }

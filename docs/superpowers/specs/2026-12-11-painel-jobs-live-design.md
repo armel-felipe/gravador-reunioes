@@ -1,6 +1,6 @@
 # Design: painel local de jobs em tempo real
 
-**Data:** 2026-12-11  
+**Data:** 2026-12-11
 **Status:** proposta para aprovação
 
 ## Intenção

@@ -275,7 +275,7 @@ node --test extension/*.test.js
 
 Cobre: pipeline e scripts (incluindo `native_host/`) com pytest, além dos testes da extensão Chrome com Node.js.
 
-Validação atual: **189 testes Python passaram, 1 foi ignorado; 55 testes Node passaram**.
+Validação atual: **193 testes Python passaram, 1 foi ignorado; 55 testes Node passaram**.
 
 ---
 

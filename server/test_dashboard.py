@@ -2,12 +2,15 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts.processamento import create_job, save_job, stage_output_path
 from server.dashboard import create_dashboard_app
+from server.main import app as capture_app
 
 
 EVENT = "2026_10_21_09_00_reuniao"
@@ -88,6 +91,20 @@ def test_artifacts_sao_servidos_apenas_para_job_evento_e_tipo_conhecidos(tmp_pat
     ).status_code == 404
 
 
+def test_artifact_vazio_nao_e_exposto(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription = stage_output_path(tmp_path, EVENT, "alinhar")
+    transcription.parent.mkdir(parents=True, exist_ok=True)
+    transcription.write_text("", encoding="utf-8")
+
+    response = _client(tmp_path).get(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao"
+    )
+
+    assert response.status_code == 404
+
+
 def test_painel_retorna_html_com_contrato_basico(tmp_path):
     _project(tmp_path)
 
@@ -112,3 +129,16 @@ def test_painel_assets_e_script_de_atualizacao(tmp_path):
     assert script.status_code == 200
     assert "3000" in script.text
     assert "/api/jobs" in script.text
+    assert "AbortController" in script.text
+
+
+def test_rotas_de_captura_continuam_disponiveis_apos_registrar_painel():
+    client = TestClient(capture_app)
+
+    assert client.get("/health").json() == {"status": "ok"}
+    with pytest.raises(WebSocketDisconnect) as error:
+        with client.websocket_connect(
+            "/ws", headers={"origin": "https://example.invalid"}
+        ):
+            pass
+    assert error.value.code == 1008

@@ -16,6 +16,8 @@ const updatedElement = document.querySelector("#last-updated");
 const refreshElement = document.querySelector("#refresh");
 
 let hasRenderedJobs = false;
+let requestSequence = 0;
+let activeController = null;
 
 function text(value) {
   return value === null || value === undefined ? "" : String(value);
@@ -64,7 +66,7 @@ function renderArtifacts(container, artifacts) {
 function renderEvent(job, eventName) {
   const eventState = (job.events_state || {})[eventName] || {};
   const event = element("article", "event");
-  event.append(element("div", "event-title", eventName));
+  event.append(element("h3", "event-title", eventName));
   const detail = [
     eventState.updated_at ? `Atualizado: ${eventState.updated_at}` : "",
     eventState.completed_stages && eventState.completed_stages.length
@@ -93,7 +95,7 @@ function renderJobs(jobs) {
     const head = element("div", "job-head");
     const heading = element("div");
     const eventName = (job.events || []).join(" · ") || "Job sem evento";
-    heading.append(element("div", "event-name", eventName));
+    heading.append(element("h2", "event-name", eventName));
     heading.append(element("div", "job-id", job.job_id || "ID desconhecido"));
     const status = job.status || "unknown";
     const badge = element(
@@ -118,21 +120,33 @@ function setConnection(kind, label) {
 }
 
 async function refresh() {
+  const requestId = ++requestSequence;
+  if (activeController) activeController.abort();
+  const controller = new AbortController();
+  activeController = controller;
   try {
-    const response = await fetch("/api/jobs", { cache: "no-store" });
+    const response = await fetch("/api/jobs", {
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (requestId !== requestSequence) return;
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json();
+    if (requestId !== requestSequence) return;
     renderWarnings(payload.warnings || []);
     renderJobs(payload.jobs || []);
     updatedElement.textContent = `Última atualização: ${new Date().toLocaleTimeString()}`;
     setConnection("ok", "Online");
   } catch (error) {
+    if (error.name === "AbortError" || requestId !== requestSequence) return;
     setConnection("error", "API indisponível");
     if (!hasRenderedJobs) {
       jobsElement.replaceChildren(
         element("div", "empty", "Não foi possível carregar os jobs. Tentando novamente…"),
       );
     }
+  } finally {
+    if (activeController === controller) activeController = null;
   }
 }
 

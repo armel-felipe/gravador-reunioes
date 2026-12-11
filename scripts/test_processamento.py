@@ -232,6 +232,42 @@ def test_effective_job_status_leaves_terminal_job_unchanged(tmp_path):
     ) == job
 
 
+def test_effective_job_status_degrades_when_launchctl_times_out(tmp_path):
+    project_with_event(tmp_path)
+    job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    job["status"] = "running"
+    job["launch_label"] = "com.example.running"
+
+    def timed_out_runner(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("launchctl", 2)
+
+    result = effective_job_status(
+        tmp_path, job, command_runner=timed_out_runner
+    )
+
+    assert result["status"] == "running"
+    assert "não foi possível verificar" in result["status_note"]
+
+
+def test_list_recent_job_statuses_rejects_jobs_root_outside_material(tmp_path):
+    project_with_event(tmp_path)
+    jobs_dir = tmp_path / "99_material/.processamento/jobs"
+    outside = tmp_path / "outside-jobs"
+    outside.mkdir()
+    outside_job = _create_job(tmp_path, ["2026_10_21_09_00_reuniao"])
+    (jobs_dir / f"{outside_job['job_id']}.json").unlink()
+    (outside / f"{outside_job['job_id']}.json").write_text(
+        json.dumps(outside_job), encoding="utf-8"
+    )
+    jobs_dir.rmdir()
+    jobs_dir.symlink_to(outside, target_is_directory=True)
+
+    result = list_recent_job_statuses(tmp_path)
+
+    assert result["jobs"] == []
+    assert any("link simbólico" in warning for warning in result["warnings"])
+
+
 def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):
     project_with_event(tmp_path)
     event = "2026_10_21_09_00_reuniao"

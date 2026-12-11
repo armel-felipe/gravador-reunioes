@@ -7,12 +7,18 @@ import subprocess
 from pathlib import Path
 
 try:
-    from processamento import jobs_root
+    from processamento import _material_root, jobs_root
 except ModuleNotFoundError:  # Imported as scripts.job_status by the FastAPI app.
-    from scripts.processamento import jobs_root
+    from scripts.processamento import _material_root, jobs_root
 
 
 ACTIVE_STATUSES = {"queued", "running"}
+
+
+def _reconciliation_failure_view(job: dict, message: str) -> dict:
+    view = dict(job)
+    view["status_note"] = message
+    return view
 
 
 def effective_job_status(
@@ -24,15 +30,21 @@ def effective_job_status(
     if job.get("status") not in ACTIVE_STATUSES or not job.get("launch_label"):
         return job
 
-    check = command_runner(
-        ["/bin/launchctl", "list", job["launch_label"]],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        check = command_runner(
+            ["/bin/launchctl", "list", job["launch_label"]],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return _reconciliation_failure_view(
+            job,
+            "não foi possível verificar o worker no launchd; tente novamente",
+        )
     if check.returncode == 0:
         return job
-
     view = dict(job)
     view["status"] = "interrupted"
     view["status_note"] = "job não está registrado no launchd; use resume para retomá-lo"
@@ -40,13 +52,29 @@ def effective_job_status(
 
 
 def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
-    root = jobs_root(project_root)
+    try:
+        material_root = _material_root(project_root).resolve()
+        root = jobs_root(project_root)
+        if root.is_symlink():
+            return [], ["diretório de jobs é um link simbólico; leitura recusada"]
+        root_resolved = root.resolve()
+        if not root_resolved.is_relative_to(material_root):
+            return [], ["diretório de jobs está fora do material; leitura recusada"]
+    except (OSError, ValueError):
+        return [], ["não foi possível validar o diretório de jobs"]
     if not root.exists():
         return [], []
 
     jobs = []
     warnings = []
     for path in root.glob("*.json"):
+        try:
+            if path.is_symlink() or not path.resolve().is_relative_to(root_resolved):
+                warnings.append(f"manifesto fora da raiz de jobs: {path.name}")
+                continue
+        except OSError:
+            warnings.append(f"não foi possível validar {path.name}")
+            continue
         try:
             job = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:

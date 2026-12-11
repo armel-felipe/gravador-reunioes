@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from scripts.job_status import list_recent_job_statuses
@@ -13,6 +14,7 @@ from scripts.processamento import (
     _material_root,
     load_job,
     stage_output_path,
+    validate_stage_output,
     validate_event_name,
 )
 
@@ -49,7 +51,13 @@ def _artifact_path(project_root: Path, event: str, artifact: str) -> Path:
     except (OSError, TypeError, ValueError):
         raise HTTPException(status_code=404, detail="artefato não encontrado")
 
-    if not resolved_candidate.is_file():
+    try:
+        valid = validate_stage_output(
+            ARTIFACT_STAGES[artifact], resolved_candidate
+        )
+    except (OSError, UnicodeDecodeError, ValueError):
+        valid = False
+    if not valid:
         raise HTTPException(status_code=404, detail="artefato não encontrado")
     return resolved_candidate
 
@@ -92,7 +100,7 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
 
     @router.get("/api/jobs")
     async def jobs():
-        result = list_recent_job_statuses(project_root)
+        result = await run_in_threadpool(list_recent_job_statuses, project_root)
         result["jobs"] = _enrich_jobs(
             project_root, result["jobs"], result["warnings"]
         )
