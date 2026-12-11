@@ -105,6 +105,30 @@ def test_artifact_vazio_nao_e_exposto(tmp_path):
     assert response.status_code == 404
 
 
+def test_artifact_route_rejeita_jobs_root_simbolico(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    jobs_dir = tmp_path / "99_material/.processamento/jobs"
+    outside = tmp_path / "outside-jobs"
+    outside.mkdir()
+    (outside / f"{job['job_id']}.json").write_text(
+        (jobs_dir / f"{job['job_id']}.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (jobs_dir / f"{job['job_id']}.json").unlink()
+    jobs_dir.rmdir()
+    jobs_dir.symlink_to(outside, target_is_directory=True)
+    transcription = stage_output_path(tmp_path, EVENT, "alinhar")
+    transcription.parent.mkdir(parents=True, exist_ok=True)
+    transcription.write_text("# conteúdo\n", encoding="utf-8")
+
+    response = _client(tmp_path).get(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao"
+    )
+
+    assert response.status_code == 404
+
+
 def test_painel_retorna_html_com_contrato_basico(tmp_path):
     _project(tmp_path)
 

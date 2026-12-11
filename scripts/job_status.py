@@ -21,6 +21,35 @@ def _reconciliation_failure_view(job: dict, message: str) -> dict:
     return view
 
 
+def _confined_jobs_root(project_root: Path) -> tuple[Path | None, str | None]:
+    try:
+        material_root = _material_root(project_root).resolve()
+        root = jobs_root(project_root)
+        if root.is_symlink():
+            return None, "diretório de jobs é um link simbólico; leitura recusada"
+        root_resolved = root.resolve()
+        if not root_resolved.is_relative_to(material_root):
+            return None, "diretório de jobs está fora do material; leitura recusada"
+    except (OSError, ValueError):
+        return None, "não foi possível validar o diretório de jobs"
+    return root_resolved, None
+
+
+def load_confined_job(project_root: Path, job_id: str) -> dict:
+    """Load a job only when both its root and manifest stay inside material."""
+    if not job_id or any(char not in "0123456789abcdef" for char in job_id.lower()):
+        raise ValueError("identificador de job inválido")
+    root, error = _confined_jobs_root(project_root)
+    if root is None:
+        raise FileNotFoundError(error or "diretório de jobs inválido")
+    path = root / f"{job_id}.json"
+    if path.is_symlink() or not path.resolve().is_relative_to(root):
+        raise FileNotFoundError(f"job não encontrado: {job_id}")
+    if not path.is_file():
+        raise FileNotFoundError(f"job não encontrado: {job_id}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def effective_job_status(
     project_root: Path,
     job: dict,
@@ -52,16 +81,9 @@ def effective_job_status(
 
 
 def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
-    try:
-        material_root = _material_root(project_root).resolve()
-        root = jobs_root(project_root)
-        if root.is_symlink():
-            return [], ["diretório de jobs é um link simbólico; leitura recusada"]
-        root_resolved = root.resolve()
-        if not root_resolved.is_relative_to(material_root):
-            return [], ["diretório de jobs está fora do material; leitura recusada"]
-    except (OSError, ValueError):
-        return [], ["não foi possível validar o diretório de jobs"]
+    root, error = _confined_jobs_root(project_root)
+    if root is None:
+        return [], [error or "não foi possível validar o diretório de jobs"]
     if not root.exists():
         return [], []
 
@@ -69,7 +91,7 @@ def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
     warnings = []
     for path in root.glob("*.json"):
         try:
-            if path.is_symlink() or not path.resolve().is_relative_to(root_resolved):
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
                 warnings.append(f"manifesto fora da raiz de jobs: {path.name}")
                 continue
         except OSError:

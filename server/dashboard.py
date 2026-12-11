@@ -9,10 +9,9 @@ from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from scripts.job_status import list_recent_job_statuses
+from scripts.job_status import list_recent_job_statuses, load_confined_job
 from scripts.processamento import (
     _material_root,
-    load_job,
     stage_output_path,
     validate_stage_output,
     validate_event_name,
@@ -109,7 +108,7 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
     @router.get("/api/jobs/{job_id}/events/{event}/artifacts/{artifact}")
     async def artifact(job_id: str, event: str, artifact: str):
         try:
-            job = load_job(project_root, job_id)
+            job = load_confined_job(project_root, job_id)
         except (OSError, TypeError, ValueError, UnicodeDecodeError):
             raise HTTPException(status_code=404, detail="job não encontrado")
         if event not in job.get("events", []):
