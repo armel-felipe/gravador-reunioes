@@ -284,6 +284,7 @@ Validação atual: **194 testes Python passaram, 1 foi ignorado; 55 testes Node 
 | Problema | Solução |
 |---|---|
 | Popup diz "Servidor offline" | Use o botão **Ligar servidor** no popup ou peça *"sobe o servidor"* no chat; não rode `./start.sh` em primeiro plano |
+| `/painel` retorna 404 após uma atualização | Reinicie o servidor pelo chat com *"sobe o servidor"*; confirme `curl http://127.0.0.1:8765/health` e abra novamente `http://127.0.0.1:8765/painel` |
 | `Python 3.12 não encontrado` | Instale com `brew install python@3.12` e abra um novo terminal para atualizar o `PATH` |
 | `.venv` usa outra versão do Python | O inicializador não substitui ambientes existentes. Preserve ou faça backup do `.venv` e recrie-o explicitamente com `python3.12 -m venv .venv`; depois reinstale `server/requirements.txt` e `scripts/requirements.txt` |
 | Diarização falha com erro de acesso/token | Aceite as condições do [Community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) na sua conta HuggingFace e configure no `.env` um token Read válido (`HUGGINGFACE_TOKEN`) |
