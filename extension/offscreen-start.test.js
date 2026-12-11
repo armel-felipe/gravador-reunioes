@@ -265,7 +265,7 @@ test("interrompe a captura e comunica falha se o AudioContext emitir erro", asyn
 
   class FakeAudioContext {
     constructor() {
-      audioContext = this;
+      if (!audioContext) audioContext = this;
       this.sampleRate = 44100;
       this.state = "running";
       this.listeners = new Map();
@@ -393,7 +393,7 @@ test("não converte erro tardio do AudioContext em falha durante parada normal",
 
   class FakeAudioContext {
     constructor() {
-      audioContext = this;
+      if (!audioContext) audioContext = this;
       this.sampleRate = 44100;
       this.state = "running";
       this.listeners = new Map();
@@ -481,4 +481,196 @@ test("não converte erro tardio do AudioContext em falha durante parada normal",
   assert.equal(tabTrack.stopped, true);
   assert.equal(mensagensServidor.at(-1).type, "end");
   assert.deepEqual(JSON.parse(JSON.stringify(mensagensRuntime)), []);
+});
+
+function criarAmbienteDeContextosSeparados({ falharReproducao = false } = {}) {
+  let runtimeListener;
+  const contextos = [];
+  const fontes = [];
+  const mensagensRuntime = [];
+  const mensagensServidor = [];
+  let tentativasDeReproducao = 0;
+
+  const tabStream = {
+    nome: "tab",
+    getTracks: () => [{ stop() {} }],
+  };
+  const micStream = {
+    nome: "mic",
+    getTracks: () => [{ stop() {} }],
+  };
+
+  class FakeWebSocket {
+    static OPEN = 1;
+    static CLOSING = 2;
+
+    constructor() {
+      this.readyState = FakeWebSocket.OPEN;
+      queueMicrotask(() => this.onopen?.());
+    }
+
+    addEventListener() {}
+    removeEventListener() {}
+
+    send(raw) {
+      const mensagem = JSON.parse(raw);
+      mensagensServidor.push(mensagem);
+      if (mensagem.type === "start") {
+        queueMicrotask(() => this.onmessage?.({
+          data: JSON.stringify({ type: "started" }),
+        }));
+      }
+    }
+
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  class FakeAudioContext {
+    constructor(options) {
+      if (contextos.length > 0) tentativasDeReproducao += 1;
+      if (falharReproducao && contextos.length > 0) {
+        throw new Error("saída física indisponível");
+      }
+      this.options = options;
+      this.sampleRate = 48000;
+      this.state = "running";
+      this.listeners = new Map();
+      this.destination = { context: this };
+      this.audioWorklet = { addModule: async () => {} };
+      contextos.push(this);
+    }
+
+    addEventListener(type, listener) {
+      const listeners = this.listeners.get(type) || [];
+      listeners.push(listener);
+      this.listeners.set(type, listeners);
+    }
+
+    async resume() {}
+    async close() { this.state = "closed"; }
+
+    createMediaStreamSource(stream) {
+      const source = {
+        context: this,
+        stream,
+        connections: [],
+        connect(target) {
+          this.connections.push(target);
+          return target;
+        },
+      };
+      fontes.push(source);
+      return source;
+    }
+
+    createGain() {
+      return {
+        gain: { value: 1 },
+        connections: [],
+        connect(target) {
+          this.connections.push(target);
+          return target;
+        },
+      };
+    }
+  }
+
+  const contexto = vm.createContext({
+    chrome: {
+      runtime: {
+        getURL: (path) => `chrome-extension://test/${path}`,
+        onMessage: { addListener: (listener) => { runtimeListener = listener; } },
+        async sendMessage(message) { mensagensRuntime.push(message); },
+      },
+    },
+    WebSocket: FakeWebSocket,
+    navigator: {
+      mediaDevices: {
+        async getUserMedia(constraints) {
+          return constraints.audio?.mandatory?.chromeMediaSource === "tab"
+            ? tabStream
+            : micStream;
+        },
+      },
+    },
+    AudioContext: FakeAudioContext,
+    AudioWorkletNode: class {
+      constructor() {
+        this.port = {
+          addEventListener() {},
+          removeEventListener() {},
+          start() {},
+          postMessage() {},
+        };
+      }
+      connect() {}
+    },
+    setTimeout,
+    clearTimeout,
+    Promise,
+    Uint8Array,
+    JSON,
+    btoa: (value) => Buffer.from(value, "binary").toString("base64"),
+    MENSAGEM_PARAR_OFFSCREEN: "stop-offscreen",
+    aguardarEncerramento: async () => {},
+  });
+
+  vm.runInContext(
+    fs.readFileSync(require.resolve("./offscreen.js"), "utf8"),
+    contexto,
+    { filename: "offscreen.js" },
+  );
+
+  return {
+    contexto,
+    get runtimeListener() { return runtimeListener; },
+    contextos,
+    fontes,
+    mensagensRuntime,
+    mensagensServidor,
+    get tentativasDeReproducao() { return tentativasDeReproducao; },
+    tabStream,
+    micStream,
+  };
+}
+
+test("processa PCM sem saída física e reproduz a aba em contexto separado", async () => {
+  const ambiente = criarAmbienteDeContextosSeparados();
+  const resposta = await new Promise((resolve) => {
+    ambiente.runtimeListener(
+      { type: "start", nome: "teste_contextos", streamId: "stream-id", comMic: true },
+      {},
+      resolve,
+    );
+  });
+
+  assert.equal(resposta.ok, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(ambiente.contextos[0].options)), { sinkId: { type: "none" } });
+  assert.equal(ambiente.contextos.length, 2);
+  assert.equal(
+    ambiente.fontes.some((fonte) => fonte.context === ambiente.contextos[1] && fonte.stream === ambiente.tabStream),
+    true,
+  );
+  assert.equal(
+    ambiente.fontes.some((fonte) => fonte.context === ambiente.contextos[1] && fonte.stream === ambiente.micStream),
+    false,
+  );
+});
+
+test("falha da saída física não encerra a gravação", async () => {
+  const ambiente = criarAmbienteDeContextosSeparados({ falharReproducao: true });
+  const resposta = await new Promise((resolve) => {
+    ambiente.runtimeListener(
+      { type: "start", nome: "teste_saida_indisponivel", streamId: "stream-id", comMic: false },
+      {},
+      resolve,
+    );
+  });
+
+  assert.equal(resposta.ok, true);
+  assert.equal(ambiente.tentativasDeReproducao, 1);
+  assert.equal(ambiente.mensagensServidor.some((mensagem) => mensagem.type === "start"), true);
+  assert.deepEqual(ambiente.mensagensRuntime, []);
 });
