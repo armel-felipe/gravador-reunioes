@@ -157,6 +157,8 @@ O painel começa centralizado no alto da página, permanece dentro dos limites v
 
 O processamento da captura não depende da saída de som selecionada no macOS. A extensão usa um contexto de áudio silencioso para gerar o PCM e tenta reproduzir o áudio da aba em um contexto separado. Portanto, uma falha de uma saída física pode deixar a reprodução inaudível, mas não deve interromper a gravação. Se o próprio Chrome não conseguir criar o stream de `tabCapture`, essa falha ocorre antes dessa separação e continua sendo reportada como falha de captura.
 
+Essa separação foi confirmada em uma captura real pelo popup no Chrome em 10/12/2026: após aproximadamente 20 segundos, os arquivos brutos `tab.pcm` e `mic.pcm` tinham 2.392.320 bytes cada, com amostras não-zero nos dois canais. A sessão WebSocket foi encerrada normalmente ao clicar em **Parar**.
+
 ### 2. Processar (transcrever + diarizar + notas)
 
 No chat do OpenWork, peça:
@@ -269,6 +271,8 @@ node --test extension/*.test.js
 ```
 
 Cobre: pipeline e scripts (incluindo `native_host/`) com pytest, além dos testes da extensão Chrome com Node.js.
+
+Validação atual: **182 testes Python passaram, 1 foi ignorado; 55 testes Node passaram**.
 
 ---
 

@@ -14,12 +14,12 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ### R-015 — Processamento PCM independente da saída física
 - **Prioridade:** 🔴 Alta
-- **Status:** 🔨 Em andamento (código concluído; validação manual do popup bloqueada pelo Chrome isolado)
+- **Status:** ✅ Concluída
 - **Criada em:** 2026-12-10
-- **Concluída em:** —
+- **Concluída em:** 2026-12-10
 - **Motivo:** A extensão usava o mesmo `AudioContext` para processar PCM e reproduzir a aba. Quando a saída HDMI/DisplayPort falhava no CoreAudio, a gravação também era interrompida.
 - **Implementação:** `extension/offscreen.js` passou a usar `AudioContext({ sinkId: { type: "none" } })` para o processamento e um contexto separado, best-effort, para a reprodução da aba. Falhas de criação, retomada ou execução da reprodução não enviam `capture:fatal-error`; a limpeza fecha os dois contextos.
-- **Validação:** 55 testes Node e 182 testes Python passaram, com 1 teste Python ignorado; testes de regressão cobrem sink silencioso, reprodução separada, falha da saída sem encerramento da sessão e limpeza dos contextos. A validação manual do popup foi bloqueada pelo perfil Chrome isolado (`Extensions.triggerAction` recusou o alvo), portanto a captura real ainda precisa ser confirmada em uma sessão Chrome normal.
+- **Validação:** 55 testes Node e 182 testes Python passaram, com 1 teste Python ignorado; testes de regressão cobrem sink silencioso, reprodução separada, falha da saída sem encerramento da sessão e limpeza dos contextos. Em captura real pelo popup no Chrome, durante aproximadamente 20 segundos, os arquivos `tab.pcm` e `mic.pcm` foram gravados com 2.392.320 bytes cada; ambos tiveram amostras não-zero (`tab`: 1.192.088 de 1.196.160; `mic`: 1.135.692 de 1.196.160). O servidor aceitou e encerrou normalmente a conexão WebSocket. A evidência operacional também foi registrada no `README.md` e no `mapa.md`.
 
 ### R-014 — Governança documental para evolução do produto
 - **Prioridade:** 🟡 Média
@@ -196,6 +196,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-10 | R-015 | ✅ Concluída (captura real no Chrome confirmou PCM não-zero em `tab` e `mic`, com saída física desacoplada) |
 | 2026-12-10 | R-014 | ✅ Concluída (governança documental obrigatória e roadmap como histórico permanente) |
 | 2026-10-21 | R-011 | ✅ Concluída (job local desacoplado por solicitação, status/retomada e sem agendamento) |
 | 2026-09-10 | R-008 | Criada (solução híbrida launchd + OpenWork — planejada, aguardando validação em uso real) |

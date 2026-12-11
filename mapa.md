@@ -179,6 +179,8 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 **Fluxo de mensagens:** popup → `chrome.runtime.sendMessage` → background (service worker) → offscreen document → WebSocket → servidor.
 
+**Validação operacional (2026-12-10):** uma captura real pelo popup no Chrome confirmou 2.392.320 bytes em cada PCM bruto (`tab` e `mic`), com amostras não-zero nos dois canais e encerramento normal da sessão WebSocket. A separação entre o contexto silencioso de processamento e o contexto best-effort de reprodução não alterou o protocolo PCM/WebSocket.
+
 ---
 
 ## ⚙️ Configuração e infraestrutura
