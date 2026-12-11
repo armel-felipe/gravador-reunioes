@@ -12,7 +12,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
-### R-017 — Filtros e retenção visual no painel de jobs
+### R-018 — Filtros e retenção visual no painel de jobs
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
 - **Criada em:** 2026-12-11
@@ -214,7 +214,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
-| 2026-12-11 | R-017 | ✅ Concluída (filtros por data/status e ocultação de eventos processados sem áudio) |
+| 2026-12-11 | R-018 | ✅ Concluída (filtros por data/status e ocultação de eventos processados sem áudio) |
 | 2026-12-10 | R-015 | ✅ Concluída (captura real no Chrome confirmou PCM não-zero em `tab` e `mic`, com saída física desacoplada) |
 | 2026-12-10 | R-014 | ✅ Concluída (governança documental obrigatória e roadmap como histórico permanente) |
 | 2026-10-21 | R-011 | ✅ Concluída (job local desacoplado por solicitação, status/retomada e sem agendamento) |
