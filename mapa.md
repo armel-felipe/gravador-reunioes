@@ -159,11 +159,12 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | Arquivo | Função |
 |---|---|
 | `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
-| `dashboard.py` | Painel somente leitura: `GET /painel`, `GET /api/jobs` e rotas seguras para transcrição/notas; limita a 20 jobs e isola manifestos inválidos |
-| `dashboard/` | `index.html`, `dashboard.css` e `dashboard.js`; interface responsiva com polling de 3 segundos e estados de conexão, vazio, erro e conclusão |
+| `dashboard.py` | Painel somente leitura: `GET /painel`, `GET /api/jobs` e rotas seguras para transcrição/notas; limita a 20 jobs, isola manifestos inválidos e oculta eventos já processados sem áudio |
+| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; interface responsiva com polling de 3 segundos, filtros por data/status e estados de conexão, vazio, erro e conclusão |
 | `audio_store.py` | `AudioStore`: salva os brutos (`.pcm` de cada canal em `bruto/`) e mixa em `.wav` 16kHz mono via ffmpeg |
 | `test_audio_store.py` | Teste do fluxo de armazenamento + mixagem |
-| `test_dashboard.py` | Testes da API, links de artefatos, segurança de caminhos e contrato dos assets |
+| `test_dashboard.py` | Testes da API, links de artefatos, segurança de caminhos, ocultação de áudio retido e contrato dos assets |
+| `dashboard_filters.test.js` | Testes Node da extração de data, agrupamento de etapas e filtragem seletiva de jobs/eventos |
 | `requirements.txt` | Dependências do servidor (fastapi, uvicorn, websockets, pytest) |
 
 ---

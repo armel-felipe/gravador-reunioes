@@ -185,7 +185,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 
 - O comando inicial retorna um `job_id`; o job local continua mesmo depois que a resposta do chat termina ou o OpenWork fecha.
 - Para consultar jobs recentes, inclusive em uma conversa nova: `.venv/bin/python scripts/07_processar.py status`. Para um job específico, acrescente `--job-id <job_id>`.
-- Para acompanhar o estado em uma página, abra **http://127.0.0.1:8765/painel**. O painel atualiza automaticamente a cada 3 segundos, mostra a etapa atual, revisão de falantes, erros e links para transcrição/notas concluídas. Ele é somente leitura e depende do servidor local estar ligado.
+- Para acompanhar o estado em uma página, abra **http://127.0.0.1:8765/painel**. O painel atualiza automaticamente a cada 3 segundos, mostra a etapa atual, revisão de falantes, erros e links para transcrição/notas concluídas. Use os filtros de **data** (derivada de `AAAA_MM_DD_HH_MM` no nome do evento) e **status** para localizar um processamento. As etapas aparecem como `Transcrevendo áudio`, `Diarizando`, `Tratando falantes`, `Aguardando revisão de falantes` e `Criando nota`; `completed_with_errors` aparece como **Concluído parcialmente**. Eventos antigos com notas válidas e sem áudio, removido pela retenção, não são exibidos. Ele é somente leitura e depende do servidor local estar ligado.
 - Para retomar um job interrompido: `.venv/bin/python scripts/07_processar.py resume --job-id <job_id>`, `resume --evento <nome_base>` ou `resume --pendentes`. As saídas válidas e checkpoints existentes são reutilizados.
 - **Marcador de processado:** o evento só é concluído quando `notas/<evento>.md` foi gravado e validado. Um lote reporta separadamente sucessos e falhas.
 - **Para listar pendências sem iniciar o processamento:** `.venv/bin/python scripts/06_pendentes.py`.
@@ -270,7 +270,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 
 ```bash
 .venv/bin/python -m pytest scripts/ server/ native_host/ -v
-node --test extension/*.test.js
+node --test extension/*.test.js server/dashboard/*.test.js
 ```
 
 Cobre: pipeline e scripts (incluindo `native_host/`) com pytest, além dos testes da extensão Chrome com Node.js.

@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-017 — Filtros e retenção visual no painel de jobs
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-11
+- **Concluída em:** 2026-12-11
+- **Motivo:** O painel precisava localizar processamentos por data e etapa, além de não exibir gravações antigas cujo áudio já foi removido, mas cujas notas permanecem concluídas.
+- **Implementação:** `/painel` passou a filtrar por `AAAA_MM_DD` extraído do nome do evento e por status/etapa (`Transcrevendo áudio`, `Diarizando`, `Tratando falantes`, revisão de falantes e `Criando nota`). `completed_with_errors` passou a aparecer como **Concluído parcialmente**. A API remove do payload apenas eventos sem WAV e com notas válidas, preservando jobs ativos. O módulo `dashboard_filters.js` mantém o filtro seletivo de eventos dentro de jobs com múltiplas gravações.
+- **Validação:** testes do painel e contrato Node cobrindo ocultação seletiva, datas/horários inválidos, agrupamento de etapas, revisão pendente, status parcial e filtros por data/status.
+
 ### R-016 — Painel local live de jobs de processamento
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
@@ -205,6 +214,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-11 | R-017 | ✅ Concluída (filtros por data/status e ocultação de eventos processados sem áudio) |
 | 2026-12-10 | R-015 | ✅ Concluída (captura real no Chrome confirmou PCM não-zero em `tab` e `mic`, com saída física desacoplada) |
 | 2026-12-10 | R-014 | ✅ Concluída (governança documental obrigatória e roadmap como histórico permanente) |
 | 2026-10-21 | R-011 | ✅ Concluída (job local desacoplado por solicitação, status/retomada e sem agendamento) |

@@ -66,5 +66,5 @@ Depois de instalar `native_host/install_native_host.sh`, o complemento Chrome ta
 - `99_material/` é material gerado: não apagar, mover ou reorganizar sem pedido explícito.
 - `config.yaml` é a configuração central (modelo do Whisper, limites de diarização, perfil LLM ativo e seus provedores, retenção de áudio). Prefira ajustá-lo a fixar valores no código.
 - O processamento de gravações é manual, sob demanda no chat — não existe automação de transcrição (a de limpeza roda às 08:00).
-- Testes: `.venv/bin/python -m pytest scripts/ server/ native_host/ -v` e `node --test extension/*.test.js`
+- Testes: `.venv/bin/python -m pytest scripts/ server/ native_host/ -v` e `node --test extension/*.test.js server/dashboard/*.test.js`
 - Abrir a porta 8765 é bloqueado pelo sandbox: subir o servidor exige execução fora do sandbox.

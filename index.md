@@ -166585,7 +166585,8 @@
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-audio-dual-context.md">2026-12-10-audio-dual-context.md</a>
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-captura-audio-fail-closed.md">2026-12-10-captura-audio-fail-closed.md</a>
 |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-10-governanca-documentacao.md">2026-12-10-governanca-documentacao.md</a>
-|     |  └── 🧾 <a href="docs/superpowers/plans/2026-12-11-painel-jobs-live.md">2026-12-11-painel-jobs-live.md</a>
+ |     |  ├── 🧾 <a href="docs/superpowers/plans/2026-12-11-painel-filtros.md">2026-12-11-painel-filtros.md</a>
+ |     |  └── 🧾 <a href="docs/superpowers/plans/2026-12-11-painel-jobs-live.md">2026-12-11-painel-jobs-live.md</a>
 |     └── 📁 <a href="docs/superpowers/specs">specs/</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-09-09-gravador-reunioes-design.md">2026-09-09-gravador-reunioes-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-10-02-openrouter-notas-design.md">2026-10-02-openrouter-notas-design.md</a>
@@ -166606,7 +166607,8 @@
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-audio-dual-context-design.md">2026-12-10-audio-dual-context-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-captura-audio-fail-closed-design.md">2026-12-10-captura-audio-fail-closed-design.md</a>
 |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-10-governanca-documentacao-design.md">2026-12-10-governanca-documentacao-design.md</a>
-|        └── 🧾 <a href="docs/superpowers/specs/2026-12-11-painel-jobs-live-design.md">2026-12-11-painel-jobs-live-design.md</a>
+ |        ├── 🧾 <a href="docs/superpowers/specs/2026-12-11-painel-filtros.md">2026-12-11-painel-filtros.md</a>
+ |        └── 🧾 <a href="docs/superpowers/specs/2026-12-11-painel-jobs-live-design.md">2026-12-11-painel-jobs-live-design.md</a>
 ├── 📁 <a href="extension">extension/</a>
 |  ├── ⚙️ <a href="extension/.DS_Store">.DS_Store</a>
 |  ├── 📄 <a href="extension/background-server.test.js">background-server.test.js</a>
@@ -166818,6 +166820,8 @@
 |  ├── 📁 <a href="server/dashboard">dashboard/</a>
 |  |  ├── 📄 <a href="server/dashboard/dashboard.css">dashboard.css</a>
 |  |  ├── 📄 <a href="server/dashboard/dashboard.js">dashboard.js</a>
+ |  |  ├── 📄 <a href="server/dashboard/dashboard_filters.js">dashboard_filters.js</a>
+ |  |  ├── 📄 <a href="server/dashboard/dashboard_filters.test.js">dashboard_filters.test.js</a>
 |  |  └── 🧾 <a href="server/dashboard/index.html">index.html</a>
 |  ├── 📄 <a href="server/main.py">main.py</a>
 |  ├── 🧾 <a href="server/requirements.txt">requirements.txt</a>
