@@ -36,6 +36,10 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--warning); outli
 .connection.pending { background: #35301d; color: var(--warning); }
 .connection.error { background: #452529; color: var(--danger); }
 .meta { border-bottom: 1px solid var(--line); margin: 30px 0 18px; padding-bottom: 12px; }
+.filters { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+.filters label { color: var(--muted); display: grid; font-size: 12px; font-weight: 700; gap: 5px; }
+.filters input, .filters select { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font: inherit; min-height: 38px; padding: 7px 10px; }
+.filters input:focus-visible, .filters select:focus-visible { border-color: var(--accent); outline: 2px solid var(--warning); outline-offset: 2px; }
 .warnings { background: #3b3019; border: 1px solid #6a5424; border-radius: 10px; color: var(--warning); margin-bottom: 16px; padding: 12px 14px; }
 .warnings ul { margin: 6px 0 0; padding-left: 20px; }
 .jobs { display: grid; gap: 14px; }
@@ -45,7 +49,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--warning); outli
 .job-id, .detail, .stage { color: var(--muted); font-size: 12px; }
 .job-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 4px; }
 .state { border-radius: 99px; flex: 0 0 auto; font-size: 12px; font-weight: 700; padding: 5px 9px; }
-.state.queued, .state.running { background: #1d3156; color: var(--accent); }
+.state.queued, .state.running, .state.transcrever, .state.diarizar, .state.tratar_falantes, .state.notas { background: #1d3156; color: var(--accent); }
 .state.completed { background: #173c2b; color: var(--success); }
 .state.completed_with_errors, .state.awaiting_speaker_review { background: #45391b; color: var(--warning); }
 .state.failed, .state.interrupted { background: #452529; color: var(--danger); }
@@ -64,4 +68,6 @@ a { color: var(--accent); }
   .hero { align-items: start; flex-direction: column; }
   h1 { font-size: 2.25rem; }
   .job-head { flex-direction: column; }
+  .filters { align-items: stretch; flex-direction: column; }
+  .filters input, .filters select { width: 100%; }
 }

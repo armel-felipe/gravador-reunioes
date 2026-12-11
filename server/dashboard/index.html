@@ -22,6 +22,28 @@
       <section class="meta" aria-live="polite">
         <span id="last-updated">Ainda não atualizado</span>
       </section>
+      <section class="filters" aria-label="Filtros dos processamentos">
+        <label for="date-filter">
+          Data
+          <input id="date-filter" type="date">
+        </label>
+        <label for="status-filter">
+          Status
+          <select id="status-filter">
+            <option value="">Todos os status</option>
+            <option value="queued">Na fila</option>
+            <option value="transcrever">Transcrevendo áudio</option>
+            <option value="diarizar">Diarizando</option>
+            <option value="tratar_falantes">Tratando falantes</option>
+            <option value="awaiting_speaker_review">Aguardando revisão de falantes</option>
+            <option value="notas">Criando nota</option>
+            <option value="completed">Concluído</option>
+            <option value="completed_with_errors">Concluído parcialmente</option>
+            <option value="failed">Falhou</option>
+            <option value="interrupted">Interrompido</option>
+          </select>
+        </label>
+      </section>
       <section id="warnings" class="warnings" hidden></section>
       <section id="jobs" class="jobs" aria-live="polite">
         <div class="empty">Carregando jobs…</div>

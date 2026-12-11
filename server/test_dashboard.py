@@ -177,6 +177,9 @@ def test_painel_retorna_html_com_contrato_basico(tmp_path):
     assert "text/html" in response.headers["content-type"]
     assert 'id="jobs"' in response.text
     assert 'id="connection-status"' in response.text
+    assert 'id="date-filter"' in response.text
+    assert 'id="status-filter"' in response.text
+    assert "dashboard_filters.js" in response.text
     assert "dashboard.js" in response.text
     assert "dashboard.css" in response.text
 
@@ -195,6 +198,11 @@ def test_painel_assets_e_script_de_atualizacao(tmp_path):
     assert "3000" in script.text
     assert "/api/jobs" in script.text
     assert "AbortController" in script.text
+    assert "Transcrevendo áudio" in script.text
+    assert "Diarizando" in script.text
+    assert "Tratando falantes" in script.text
+    assert "Criando nota" in script.text
+    assert "Concluído parcialmente" in script.text
 
 
 def test_rotas_de_captura_continuam_disponiveis_apos_registrar_painel():

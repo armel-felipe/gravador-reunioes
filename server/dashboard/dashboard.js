@@ -2,22 +2,30 @@ const POLL_INTERVAL_MS = 3000;
 const stateLabels = {
   queued: "Na fila",
   running: "Processando",
+  transcrever: "Transcrevendo áudio",
+  diarizar: "Diarizando",
+  tratar_falantes: "Tratando falantes",
   awaiting_speaker_review: "Aguardando revisão de falantes",
+  notas: "Criando nota",
   completed: "Concluído",
-  completed_with_errors: "Concluído com avisos",
+  completed_with_errors: "Concluído parcialmente",
   failed: "Falhou",
   interrupted: "Interrompido",
 };
 
+const dashboardFilters = window.dashboardFilters;
 const jobsElement = document.querySelector("#jobs");
 const warningsElement = document.querySelector("#warnings");
 const connectionElement = document.querySelector("#connection-status");
 const updatedElement = document.querySelector("#last-updated");
 const refreshElement = document.querySelector("#refresh");
+const dateFilterElement = document.querySelector("#date-filter");
+const statusFilterElement = document.querySelector("#status-filter");
 
 let hasRenderedJobs = false;
 let requestSequence = 0;
 let activeController = null;
+let lastJobs = [];
 
 function text(value) {
   return value === null || value === undefined ? "" : String(value);
@@ -75,7 +83,15 @@ function renderEvent(job, eventName) {
   ].filter(Boolean).join(" · ");
   if (detail) event.append(element("div", "detail", detail));
   if (eventState.current_stage) {
-    event.append(element("div", "stage", `Etapa atual: ${eventState.current_stage}`));
+    const status = dashboardFilters.eventFilterStatus(job, eventName);
+    const label = stateLabels[status] || status;
+    event.append(
+      element(
+        "div",
+        "stage",
+        `Etapa atual: ${label} (${eventState.current_stage})`,
+      ),
+    );
   }
   if (eventState.error) event.append(element("div", "error", eventState.error));
   renderArtifacts(event, (job.artifacts_by_event || {})[eventName]);
@@ -97,7 +113,7 @@ function renderJobs(jobs) {
     const eventName = (job.events || []).join(" · ") || "Job sem evento";
     heading.append(element("h2", "event-name", eventName));
     heading.append(element("div", "job-id", job.job_id || "ID desconhecido"));
-    const status = job.status || "unknown";
+    const status = displayJobStatus(job);
     const badge = element(
       "span",
       `state ${status}`,
@@ -112,6 +128,25 @@ function renderJobs(jobs) {
     jobsElement.append(card);
   });
   hasRenderedJobs = true;
+}
+
+function displayJobStatus(job) {
+  if (job.status !== "running") return job.status || "unknown";
+  const statuses = new Set(
+    (job.events || []).map((eventName) =>
+      dashboardFilters.eventFilterStatus(job, eventName),
+    ),
+  );
+  return statuses.size === 1 ? [...statuses][0] : job.status;
+}
+
+function renderFilteredJobs() {
+  renderJobs(
+    dashboardFilters.filterJobs(lastJobs, {
+      date: dateFilterElement.value,
+      status: statusFilterElement.value,
+    }),
+  );
 }
 
 function setConnection(kind, label) {
@@ -134,7 +169,8 @@ async function refresh() {
     const payload = await response.json();
     if (requestId !== requestSequence) return;
     renderWarnings(payload.warnings || []);
-    renderJobs(payload.jobs || []);
+    lastJobs = payload.jobs || [];
+    renderFilteredJobs();
     updatedElement.textContent = `Última atualização: ${new Date().toLocaleTimeString()}`;
     setConnection("ok", "Online");
   } catch (error) {
@@ -151,5 +187,7 @@ async function refresh() {
 }
 
 refreshElement.addEventListener("click", refresh);
+dateFilterElement.addEventListener("input", renderFilteredJobs);
+statusFilterElement.addEventListener("change", renderFilteredJobs);
 refresh();
 window.setInterval(refresh, POLL_INTERVAL_MS);
