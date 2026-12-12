@@ -208,15 +208,12 @@ def chamar_ollama(cfg: dict, prompt: str) -> str:
     else:
         raise RuntimeError(f"tipo de perfil LLM inválido: {tipo!r}")
 
-    if provider == "llm-studio":
-        # Requests aceita (connect, read); o read timeout cobre a espera
-        # pelos cabeçalhos e pelos dados da resposta JSON não-streaming.
-        timeout = (
-            profile.get("connect_timeout_seconds", 30),
-            profile.get("read_timeout_seconds", 900),
-        )
-    else:
-        timeout = 600
+    # Requests aceita (connect, read): conexões devem falhar rápido, mas
+    # respostas do modelo podem demorar até 20 minutos para serem geradas.
+    timeout = (
+        profile.get("connect_timeout_seconds", 30),
+        profile.get("read_timeout_seconds", 1200),
+    )
 
     tentativas = profile.get("retries", 1)
     for tentativa in range(tentativas):

@@ -26,16 +26,22 @@ mapeamento_mic:
   dominancia_minima: 0.70  # fração mínima de fala do cluster dominante do mic
 
 # Selecione um único perfil em `active`.
-# Perfis disponíveis: llama-cpp | ollama-local | ollama-cloud | llm-studio | openrouter.
+# Perfis disponíveis: llama-cpp | games-llama-cpp | ollama-local | ollama-cloud | llm-studio | openrouter | games.
 llm:
-  active: "llama-cpp"
+  active: "ollama-cloud"
 
   providers:
     llama-cpp:
       # llama.cpp server expõe uma API compatível com OpenAI em /v1.
       type: "openai"
       base_url: "http://100.87.71.48:18080/v1"
-      model: "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact"
+      model: "qwen4-35b-a3b-q4_k_m"
+
+    games-llama-cpp:
+      # llama.cpp server para maquina windows
+      type: "openai"
+      base_url: "http://100.71.145.119:18080/v1"
+      model: "qwen4-35b-a3b-q4-k-m"
 
     ollama-local:
       type: "ollama"
@@ -58,7 +64,7 @@ llm:
       base_url: "http://100.87.71.48:1234/v1"
       model: "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex"
       connect_timeout_seconds: 30
-      read_timeout_seconds: 900
+      read_timeout_seconds: 1200
 
     openrouter:
       type: "openai"
@@ -67,6 +73,11 @@ llm:
       api_key_env: "OPENROUTER_API_KEY"
       max_tokens: 8192
       retries: 8
+
+    games:
+      type: "openai"
+      base_url: "http://100.71.145.119:18080/v1"
+      model: "qwen3-6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact"
 
 caminhos:
   material_dir: "99_material"   # raiz do material; cada gravação vira 99_material/<evento>/

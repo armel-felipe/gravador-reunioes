@@ -322,7 +322,7 @@ def test_chamar_lmstudio_usa_api_openai_compatível(monkeypatch):
     monkeypatch.setattr("notas.requests.post", fake_post)
     cfg = {"llm": {"active": "llm-studio", "providers": {"llm-studio": {
         "type": "openai", "base_url": "http://localhost:1234/v1", "model": "qwen3.5-35b-a3b",
-        "connect_timeout_seconds": 30, "read_timeout_seconds": 900,
+        "connect_timeout_seconds": 30, "read_timeout_seconds": 1200,
     }}}}
 
     assert chamar_ollama(cfg, "resuma isto") == "notas geradas"
@@ -333,7 +333,7 @@ def test_chamar_lmstudio_usa_api_openai_compatível(monkeypatch):
         "stream": False,
     }
     assert chamadas["headers"] == {}
-    assert chamadas["timeout"] == (30, 900)
+    assert chamadas["timeout"] == (30, 1200)
 
 
 def test_llama_cpp_usa_endpoint_openai_compatível(monkeypatch):
@@ -364,7 +364,7 @@ def test_llama_cpp_usa_endpoint_openai_compatível(monkeypatch):
         {"role": "user", "content": "resuma isto"}
     ]
     assert chamadas["headers"] == {}
-    assert chamadas["timeout"] == 600
+    assert chamadas["timeout"] == (30, 1200)
 
 
 def test_config_define_llama_cpp_profile():
@@ -379,14 +379,47 @@ def test_config_define_llama_cpp_profile():
     assert provider["model"].strip()
 
 
-def test_config_llm_studio_timeouts_are_provider_specific():
+def test_config_llm_studio_read_timeout_is_20_minutes():
     config_path = Path(__file__).resolve().parent.parent / "config.yaml"
     with config_path.open(encoding="utf-8") as arquivo:
         cfg = yaml.safe_load(arquivo)
 
     assert cfg["llm"]["active"] in cfg["llm"]["providers"]
     assert cfg["llm"]["providers"]["llm-studio"]["connect_timeout_seconds"] == 30
-    assert cfg["llm"]["providers"]["llm-studio"]["read_timeout_seconds"] == 900
+    assert cfg["llm"]["providers"]["llm-studio"]["read_timeout_seconds"] == 1200
+
+
+def test_chamar_ollama_uses_20_minute_read_timeout_for_every_provider(monkeypatch):
+    config_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    with config_path.open(encoding="utf-8") as arquivo:
+        cfg = yaml.safe_load(arquivo)
+
+    timeouts = []
+
+    class Resposta:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "notas geradas"}}],
+                "response": "notas geradas",
+            }
+
+    def fake_post(url, json, headers, timeout):
+        timeouts.append(timeout)
+        return Resposta()
+
+    monkeypatch.setattr("notas.requests.post", fake_post)
+    for provider, profile in cfg["llm"]["providers"].items():
+        env_name = profile.get("api_key_env")
+        if env_name:
+            monkeypatch.setenv(env_name, "test-key")
+        cfg["llm"]["active"] = provider
+        assert chamar_ollama(cfg, "resuma isto") == "notas geradas"
+
+    assert len(timeouts) == len(cfg["llm"]["providers"])
+    assert timeouts == [(30, 1200)] * len(cfg["llm"]["providers"])
 
 
 def test_llama_cpp_encaminha_ids_alternativos_sem_alterar(monkeypatch):

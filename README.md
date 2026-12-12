@@ -137,7 +137,7 @@ curl http://127.0.0.1:8765/health
 
 Depois da instalação do host, o popup mostra o estado do servidor e oferece **Ligar servidor** e **Desligar servidor**. O desligamento pede confirmação; se houver uma gravação, ela é encerrada e o servidor confirma o salvamento antes de ser parado. O processamento da gravação continua sendo solicitado manualmente no chat.
 
-> **Nota sobre os modelos:** o `config.yaml` usa `llm.active: llama-cpp` por padrão, apontando para `http://100.87.71.48:18080/v1` com o modelo `qwen4-35b-a3b-q4_k_m`. Os perfis `ollama-local`, `ollama-cloud`, `llm-studio`, `openrouter` e `games` também estão configurados em `llm.providers`. Para perfis que exigem autenticação, configure com segurança a variável de ambiente indicada em `api_key_env`.
+> **Nota sobre os modelos:** o perfil atualmente ativo em `config.yaml` é `ollama-cloud` (`glm-5.3-flash:cloud`); o modelo padrão do projeto continua sendo o perfil `llama-cpp`. O perfil `games-llama-cpp` permite usar um segundo servidor llama.cpp; o `model` precisa corresponder exatamente ao ID anunciado pelo endpoint `/v1/models`. Cada chamada de geração de notas pode aguardar até 20 minutos por resposta, com 30 segundos para estabelecer a conexão; não há timeout total para o job. Para perfis que exigem autenticação, configure com segurança a variável de ambiente indicada em `api_key_env`.
 
 ---
 
@@ -255,13 +255,15 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 |---|---|---|
 | `whisper.model` | ID de modelo aceito pelo `faster-whisper` | `turbo` |
 | `diarizacao.min_speakers` / `max_speakers` | Limites de falantes (null = automático) | `null` |
-| `llm.active` | Perfil ativo: `llama-cpp`, `ollama-local`, `ollama-cloud`, `llm-studio`, `openrouter` ou `games` | `llama-cpp` |
+| `llm.active` | Perfil ativo: `llama-cpp`, `games-llama-cpp`, `ollama-local`, `ollama-cloud`, `llm-studio`, `openrouter` ou `games` | `ollama-cloud` (configuração atual; padrão do projeto: `llama-cpp`) |
+| `llm.providers.<perfil>.connect_timeout_seconds` / `read_timeout_seconds` | Timeout por chamada do LLM: conexão / espera pela resposta | `30` / `1200` segundos |
 | `llm.providers.llama-cpp` | llama.cpp compatível com OpenAI: URL e modelo padrão | `qwen4-35b-a3b-q4_k_m` |
 | `llm.providers.ollama-local` | Ollama local: URL e modelo | `qwen3.6:35b-a3b-q4_K_M` |
 | `llm.providers.ollama-cloud` | Ollama Cloud: URL, modelo, chave, tokens e raciocínio | `glm-5.3-flash:cloud` |
 | `llm.providers.llm-studio` | LM Studio: URL e modelo compatíveis com OpenAI | `qwen3.8-27b-splash` |
 | `llm.providers.openrouter` | OpenRouter: URL, modelo, chave, tokens e tentativas | `MiMo-V2.6-Flash` |
 | `llm.providers.games` | Servidor llama.cpp separado para o provider de jogos | `qwen3-6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` |
+| `llm.providers.games-llama-cpp` | Segundo servidor llama.cpp compatível com OpenAI: URL e ID exato retornado por `/v1/models` | `qwen4-35b-a3b-q4-k-m` |
 | `limpeza.dias_retencao_audio` | Dias de retenção dos áudios | `5` |
 
 ---

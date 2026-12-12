@@ -12,6 +12,24 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-020 — Timeout de 20 minutos por chamada de notas
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-12
+- **Concluída em:** 2026-12-12
+- **Motivo:** Chamadas de modelos lentos, especialmente locais, podiam exceder o limite de 600 segundos; a consolidação de notas da aula de inglês expirou.
+- **Implementação:** Timeout de resposta uniforme de 1.200 segundos para todos os providers, com conexão limitada a 30 segundos. Valores continuam configuráveis por perfil.
+- **Validação:** Teste de contrato cobre todos os providers; 200 testes Python passaram, 1 foi ignorado, com 1 aviso preexistente de depreciação; 62 testes Node passaram. Coerência entre `README.md`, `mapa.md`, spec e roadmap conferida.
+
+### R-019 — Usar Ollama Cloud para concluir notas demoradas
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Concluída em:** 2026-12-12
+- **Criada em:** 2026-12-11
+- **Motivo:** O modelo local `games-llama-cpp` excedeu o timeout de 600 segundos ao consolidar as notas da aula.
+- **Implementação:** Perfil ativo alterado para `ollama-cloud` (`glm-5.3-flash:cloud`) e documentação sincronizada; o job existente será retomado para gerar checkpoints com esse provider.
+- **Validação:** Job `c0219e61af4c497a95de88852c0b9464` concluído usando Ollama Cloud; nota final validada em `99_material/2026_12_04_19_06_english_classes/notas/`.
+
 ### R-018 — Filtros e retenção visual no painel de jobs
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
@@ -20,6 +38,14 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 - **Motivo:** O painel precisava localizar processamentos por data e etapa, além de não exibir gravações antigas cujo áudio já foi removido, mas cujas notas permanecem concluídas.
 - **Implementação:** `/painel` passou a filtrar por `AAAA_MM_DD` extraído do nome do evento e por status/etapa (`Transcrevendo áudio`, `Diarizando`, `Tratando falantes`, revisão de falantes e `Criando nota`). `completed_with_errors` passou a aparecer como **Concluído parcialmente**. A API remove do payload apenas eventos sem WAV e com notas válidas, preservando jobs ativos. O módulo `dashboard_filters.js` mantém o filtro seletivo de eventos dentro de jobs com múltiplas gravações.
 - **Validação:** testes do painel e contrato Node cobrindo ocultação seletiva, datas/horários inválidos, agrupamento de etapas, revisão pendente, status parcial e filtros por data/status.
+### R-017 — Alinhar ID do modelo do perfil games-llama-cpp
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Concluída em:** 2026-12-12
+- **Criada em:** 2026-12-11
+- **Motivo:** A retomada das notas falhou com HTTP 400 porque o ID configurado usava underscores, enquanto o servidor llama.cpp anunciava o modelo com hífens.
+- **Implementação:** Corrigido `llm.providers.games-llama-cpp.model` para `qwen4-35b-a3b-q4-k-m`; README e mapa atualizados para documentar o provider e exigir correspondência exata com `/v1/models`.
+- **Validação:** Endpoint acessível e ID confirmado na lista de modelos; os oito resumos de bloco foram gerados com `games-llama-cpp`. A chamada final excedeu 600 segundos, então as notas foram concluídas posteriormente com `ollama-cloud`.
 
 ### R-016 — Painel local live de jobs de processamento
 - **Prioridade:** 🟡 Média

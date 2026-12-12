@@ -34,7 +34,7 @@ A fonte canônica de manutenção é `.opencode/skills/{skill}/SKILL.md` — a g
 6. Consulte jobs com `status`; retome com `resume --job-id`, `resume --evento` ou `resume --pendentes`
 7. Só informa conclusão após notas finais estarem gravadas e validadas
 
-**Modelo:** usa o perfil selecionado em `llm.active` no `config.yaml`. O padrão é `llama-cpp` (`http://100.87.71.48:18080/v1`, `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`). Um ID pedido explicitamente vai como override por job, sem alterar `config.yaml`. Os outros perfis disponíveis são `ollama-local`, `ollama-cloud`, `llm-studio` e `openrouter`.
+**Modelo:** usa o perfil selecionado em `llm.active` no `config.yaml`. O padrão do projeto é `llama-cpp`; a configuração atual seleciona `ollama-cloud` (`glm-5.3-flash:cloud`). Um ID pedido explicitamente vai como override por job, sem alterar `config.yaml`. Os perfis alternativos incluem `games-llama-cpp`, `ollama-local`, `llm-studio` e `openrouter`; para llama.cpp, configure o ID exatamente como retornado pelo endpoint `/v1/models`.
 
 **Qualidade do prompt:** local e Cloud recebem o mesmo prompt. A geração deve preservar nomes, empresas, números, datas, decisões, responsáveis e prazos, sem inventar informações, com saída concisa.
 
@@ -110,7 +110,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 - **Entrada:** `99_material/<evento>/transcricoes/<evento>.md` e `transcricoes/_tmp/<evento>_mapa_voz.json`
 - **Saída:** `99_material/<evento>/notas/<evento>.md` (participantes, resumo executivo, tópicos, decisões, plano de ação)
 - **Participantes:** a lista é derivada dos rótulos da transcrição, na ordem da primeira aparição e sem duplicatas. Só entram `SPEAKER_XX` válidos; `Desconhecido` e textos arbitrários são ignorados. Quando o mapa confirma o vínculo, aparece `Felipe Armel (SPEAKER_XX)`. Não existe mais a linha fixa `Felipe Armel (microfone)`
-- **Tecnologia:** o perfil `llm.active` seleciona entre llama.cpp, LM Studio, Ollama local, Ollama Cloud e OpenRouter; cada perfil define sua própria URL, modelo e autenticação. O padrão é llama.cpp com `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`.
+- **Tecnologia:** o perfil `llm.active` seleciona entre llama.cpp, LM Studio, Ollama local, Ollama Cloud e OpenRouter; cada perfil define sua própria URL, modelo e autenticação. O padrão é llama.cpp com `qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact`. Cada chamada espera até 1.200 s pela resposta e até 30 s pela conexão, configuráveis por provider; não há timeout total para o job.
 - **Uso:** `.venv/bin/python scripts/04_notas.py <nome_base> [--modelo <ID>]` (override apenas nesta execução)
 
 ### `05_limpar.py` — Limpeza de áudios antigos
@@ -126,7 +126,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 ### `07_processar.py` — Jobs locais sob demanda
 - **Entrada:** `start --evento <nome_base>` ou `start --pendentes` (snapshot atual)
 - **Saída:** job ID imediato; manifesto em `99_material/.processamento/jobs/`, estado e log em cada evento
-- **Lógica:** submete um worker one-shot via `launchctl`; não depende do tempo limite do chat. `status` lista jobs recentes; `resume` retoma etapas ausentes usando saídas válidas. Repouso do Mac pausa o job.
+- **Lógica:** submete um worker one-shot via `launchctl`; não depende do tempo limite do chat e não tem timeout total. Cada chamada ao LLM na etapa de notas tem timeout próprio. `status` lista jobs recentes; `resume` retoma etapas ausentes usando saídas válidas. Repouso do Mac pausa o job.
 - **Uso:** `.venv/bin/python scripts/07_processar.py start --evento <nome_base>`; `status`; `resume --job-id <job_id>`
 
 ---
