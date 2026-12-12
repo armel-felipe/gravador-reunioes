@@ -55,4 +55,4 @@
 - [x] **Step 2: Add a uniquely numbered completed roadmap entry** with reason, implementation, and test validation.
 - [x] **Step 3: Run** `.venv/bin/python -m pytest scripts/ server/ native_host/ -v` and `node --test extension/*.test.js server/dashboard/*.test.js`.
 - [x] **Step 4: Check** that the design spec, README, map, and roadmap describe the same behavior.
-- [ ] **Step 5: Commit** only the timeout implementation, its tests, and timeout design/plan/docs changes; leave unrelated pre-existing changes unstaged.
+- [x] **Step 5: Commit** only the timeout implementation, its tests, and timeout design/plan/docs changes; leave unrelated pre-existing changes unstaged.
