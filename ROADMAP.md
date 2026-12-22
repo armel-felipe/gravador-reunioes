@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-028 — Manter um cartão atual por evento no Kanban
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-22
+- **Concluída em:** 2026-12-22
+- **Motivo:** Jobs históricos da mesma pasta apareciam como cartões duplicados, estados terminais podiam ser substituídos por uma etapa antiga e o polling fechava **Detalhes do job**.
+- **Implementação:** Selecionar por pasta o job com `events_state[event].updated_at` mais recente (com timestamps do job como fallback e desempate por `created_at`) antes de aplicar filtros; preservar status terminal sobre `current_stage` obsoleto; manter a abertura dos detalhes por nome de evento entre polls.
+- **Validação:** 214 testes Python passaram, 1 foi ignorado e houve 1 aviso preexistente de depreciação do Starlette; 85 testes Node passaram. No Orca, a pasta `2026_12_04_13_15_Checkpoint_Raltton` apareceu uma vez em **Concluído** com o job atualizado às 13:47 de 08/12; o filtro **Falhou** não trouxe de volta o retry histórico, os links de artefatos permaneceram disponíveis e os detalhes mantiveram seu estado entre atualizações.
+
 ### R-027 — Organizar o painel de processamento em Kanban
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída

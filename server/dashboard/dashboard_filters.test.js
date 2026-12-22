@@ -143,6 +143,19 @@ test("separa revisão de falantes aguardando confirmação", () => {
   );
 });
 
+test("status terminal prevalece sobre uma etapa antiga do evento", () => {
+  const job = jobFixture({
+    events_state: {
+      [TRANSCRIBING_EVENT]: {
+        status: "failed",
+        current_stage: "revisar_falantes",
+      },
+    },
+  });
+
+  assert.equal(eventFilterStatus(job, TRANSCRIBING_EVENT), "failed");
+});
+
 test("filtra por intervalo inclusivo e mantém somente os eventos do período", () => {
   const result = filterJobs([jobFixture()], {
     dateFrom: "2026-12-04",

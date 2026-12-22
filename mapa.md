@@ -160,12 +160,12 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 |---|---|
 | `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
 | `dashboard.py` | `GET /painel`, `GET /api/jobs` (jobs e `pending_events`) e rotas seguras para transcrição/notas; limita a 20 jobs, isola manifestos inválidos, reconcilia eventos removidos como `deleted` e oculta estados deletados/arquivados |
-| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; Kanban responsivo de cinco colunas (Aguardando, Em andamento, Revisão, Concluído e Com atenção), pendências independentes dos filtros de jobs, detalhes expansíveis do job, polling de 3 segundos, seletor local de período (últimos X dias/semanas/meses ou intervalo inclusivo personalizado), seleção múltipla de status, assets com URLs versionadas contra cache obsoleto e estados de conexão/vazio/erro |
+| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; Kanban responsivo de cinco colunas (Aguardando, Em andamento, Revisão, Concluído e Com atenção), um cartão por pasta com estado do evento mais recentemente atualizado (deduplicado antes dos filtros), pendências independentes dos filtros de jobs, detalhes expansíveis que preservam a abertura durante o polling, polling de 3 segundos, seletor local de período (últimos X dias/semanas/meses ou intervalo inclusivo personalizado), seleção múltipla de status, assets com URLs versionadas contra cache obsoleto e estados de conexão/vazio/erro |
 | `audio_store.py` | `AudioStore`: salva os brutos (`.pcm` de cada canal em `bruto/`) e mixa em `.wav` 16kHz mono via ffmpeg |
 | `test_audio_store.py` | Teste do fluxo de armazenamento + mixagem |
 | `test_dashboard.py` | Testes da API, lista de pendências, links de artefatos, segurança de caminhos, ocultação de áudio retido e contrato dos assets |
-| `dashboard.test.js` | Testes de renderização das colunas e contagens, agrupamento por etapa, filtros, deduplicação de pendências visíveis, detalhes compactos do job, links de artefatos e estados vazios |
-| `dashboard_filters.test.js` | Testes Node da extração de data, agrupamento de etapas e filtragem seletiva de jobs/eventos |
+| `dashboard.test.js` | Testes de renderização das colunas e contagens, agrupamento por etapa, filtros, deduplicação de jobs históricos por pasta e timestamps, persistência dos detalhes abertos, deduplicação de pendências visíveis, links de artefatos e estados vazios |
+| `dashboard_filters.test.js` | Testes Node da extração de data, agrupamento de etapas, prioridade de status terminal e filtragem seletiva de jobs/eventos |
 | `requirements.txt` | Dependências do servidor (fastapi, uvicorn, websockets, pytest) |
 
 ---

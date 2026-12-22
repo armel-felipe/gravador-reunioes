@@ -21,6 +21,12 @@
     "failed",
     "interrupted",
   ]);
+  const terminalEventStatuses = new Set([
+    "completed",
+    "completed_with_errors",
+    "failed",
+    "interrupted",
+  ]);
 
   function localISODate(date = new Date()) {
     const year = String(date.getFullYear()).padStart(4, "0");
@@ -134,6 +140,9 @@
 
   function eventFilterStatus(job, eventName) {
     const state = (job.events_state || {})[eventName] || {};
+    if (terminalEventStatuses.has(state.status)) {
+      return state.status;
+    }
     if (state.status === "awaiting_speaker_review") {
       return "awaiting_speaker_review";
     }
@@ -193,6 +202,48 @@
     return view;
   }
 
+  function timestamp(value) {
+    if (typeof value !== "string") return null;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function eventUpdatedAt(job, eventName) {
+    const state = (job.events_state || {})[eventName] || {};
+    for (const value of [state.updated_at, job.updated_at, job.created_at]) {
+      const parsed = timestamp(value);
+      if (parsed !== null) return parsed;
+    }
+    return Number.NEGATIVE_INFINITY;
+  }
+
+  function latestJobsByEvent(jobs) {
+    if (!Array.isArray(jobs)) return [];
+    const latestByEvent = new Map();
+    jobs.forEach((job) => {
+      if (!job || typeof job !== "object") return;
+      const events = Array.isArray(job.events) ? job.events : [];
+      events.forEach((eventName) => {
+        if (typeof eventName !== "string") return;
+        const updatedAt = eventUpdatedAt(job, eventName);
+        const createdAt = timestamp(job.created_at) ?? Number.NEGATIVE_INFINITY;
+        const previous = latestByEvent.get(eventName);
+        if (
+          previous &&
+          (updatedAt < previous.updatedAt ||
+            (updatedAt === previous.updatedAt &&
+              createdAt <= previous.createdAt))
+        ) {
+          return;
+        }
+        latestByEvent.set(eventName, { job, updatedAt, createdAt });
+      });
+    });
+    return [...latestByEvent.entries()].map(([eventName, latest]) =>
+      restrictJobEvents(latest.job, [eventName]),
+    );
+  }
+
   function filterJobs(jobs, filters = {}) {
     if (!Array.isArray(jobs)) return [];
     if (filters.dateFrom && filters.dateTo && filters.dateFrom > filters.dateTo) {
@@ -209,6 +260,7 @@
   return {
     eventFilterStatus,
     filterJobs,
+    latestJobsByEvent,
     parseEventDate,
     relativeDateRange,
   };

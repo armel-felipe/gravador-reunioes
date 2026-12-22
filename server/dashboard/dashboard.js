@@ -43,6 +43,7 @@ let requestSequence = 0;
 let activeController = null;
 let lastJobs = [];
 let lastPendingEvents = [];
+const expandedDetails = new Set();
 let dateFrom = "";
 let dateTo = "";
 
@@ -172,6 +173,14 @@ function renderEventCard(job, eventName, status) {
   }
   if (metadata.length) {
     const details = element("details", "card-details");
+    details.open = expandedDetails.has(eventName);
+    details.addEventListener("toggle", () => {
+      if (details.open) {
+        expandedDetails.add(eventName);
+      } else {
+        expandedDetails.delete(eventName);
+      }
+    });
     details.append(element("summary", "details-toggle", "Detalhes do job"));
     const list = element("dl", "detail-list");
     metadata.forEach(([label, value]) => {
@@ -305,7 +314,7 @@ function renderFilteredBoard() {
     ? `Status: ${statuses.length} selecionado${statuses.length === 1 ? "" : "s"}`
     : "Status: todos";
   renderBoard(
-    dashboardFilters.filterJobs(lastJobs, {
+    dashboardFilters.filterJobs(dashboardFilters.latestJobsByEvent(lastJobs), {
       dateFrom,
       dateTo,
       statuses,

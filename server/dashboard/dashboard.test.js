@@ -11,15 +11,26 @@ const dashboardScript = fs.readFileSync(
 );
 
 function createElement(tagName = "div") {
+  const listeners = new Map();
   return {
     tagName,
     children: [],
     childElementCount: 0,
     textContent: "",
     className: "",
+    open: false,
     hidden: false,
     attributes: {},
-    addEventListener() {},
+    addEventListener(type, callback) {
+      const callbacks = listeners.get(type) || [];
+      callbacks.push(callback);
+      listeners.set(type, callbacks);
+    },
+    dispatch(type) {
+      for (const callback of listeners.get(type) || []) {
+        callback.call(this, { type, target: this });
+      }
+    },
     append(...nodes) {
       this.children.push(...nodes);
       this.childElementCount = this.children.length;
@@ -48,6 +59,7 @@ const laneIds = [
 
 async function runDashboard(payload, selectedStatuses = []) {
   const nodes = new Map();
+  let intervalCallback;
   laneIds.forEach((lane) => {
     nodes.set(`lane-${lane}-count`, createElement("span"));
     nodes.set(`lane-${lane}-items`, createElement("ul"));
@@ -68,7 +80,9 @@ async function runDashboard(payload, selectedStatuses = []) {
   };
   const window = {
     dashboardFilters,
-    setInterval() {},
+    setInterval(callback) {
+      intervalCallback = callback;
+    },
   };
   const fetch = async () => ({
     ok: true,
@@ -83,6 +97,9 @@ async function runDashboard(payload, selectedStatuses = []) {
     window,
   });
   await new Promise((resolve) => setImmediate(resolve));
+  nodes.refresh = async () => {
+    await intervalCallback();
+  };
   return nodes;
 }
 
@@ -94,9 +111,15 @@ function descendants(node) {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
 
-function jobWith(events, eventsState, status = "running", artifactsByEvent = {}) {
+function jobWith(
+  events,
+  eventsState,
+  status = "running",
+  artifactsByEvent = {},
+  jobId = "job-kanban-1",
+) {
   return {
-    job_id: "job-kanban-1",
+    job_id: jobId,
     status,
     events,
     events_state: eventsState,
@@ -253,6 +276,194 @@ test("mantém em Aguardando pendência do job falho ocultado por filtro", async 
   assert.equal(nodes.get("lane-waiting-count").textContent, "1");
   assert.equal(nodes.get("lane-attention-count").textContent, "0");
   assert.match(textOf(nodes.get("lane-waiting-items")), /entrevista falha/);
+});
+
+test("renderiza uma pasta uma vez com o estado do job atualizado mais recentemente", async () => {
+  const event = "2026_12_04_13_15_Checkpoint_Raltton";
+  const jobs = [
+    jobWith(
+      [event],
+      {
+        [event]: {
+          status: "completed",
+          updated_at: "2026-12-07T09:53:30-03:00",
+        },
+      },
+      "completed",
+      {},
+      "job-older-completed",
+    ),
+    jobWith(
+      [event],
+      {
+        [event]: {
+          status: "failed",
+          current_stage: "revisar_falantes",
+          updated_at: "2026-12-08T12:11:12-03:00",
+        },
+      },
+      "failed",
+      {},
+      "job-failed",
+    ),
+    jobWith(
+      [event],
+      {
+        [event]: {
+          status: "completed",
+          updated_at: "2026-12-08T13:47:09-03:00",
+        },
+      },
+      "completed",
+      {},
+      "job-latest-completed",
+    ),
+  ];
+  const nodes = await runDashboard({
+    jobs,
+    pending_events: [],
+    warnings: [],
+  });
+
+  assert.equal(nodes.get("lane-active-count").textContent, "0");
+  assert.equal(nodes.get("lane-done-count").textContent, "1");
+  assert.equal(nodes.get("lane-attention-count").textContent, "0");
+  assert.match(
+    textOf(nodes.get("lane-done-items")),
+    /job-latest-completed/,
+  );
+
+  const failedFilter = await runDashboard(
+    {
+      jobs,
+      pending_events: [],
+      warnings: [],
+    },
+    ["failed"],
+  );
+  assert.deepEqual(
+    laneIds.map((lane) => failedFilter.get(`lane-${lane}-count`).textContent),
+    ["0", "0", "0", "0", "0"],
+  );
+});
+
+test("usa timestamps do job quando updated_at do evento falta ou empata", async () => {
+  const event = "2026_12_04_13_15_Checkpoint_Raltton";
+  const equalEventTimestamps = [
+    {
+      ...jobWith(
+        [event],
+        {
+          [event]: {
+            status: "completed",
+            updated_at: "2026-12-08T12:11:12-03:00",
+          },
+        },
+        "completed",
+        {},
+        "job-created-first",
+      ),
+      created_at: "2026-12-08T12:10:00-03:00",
+    },
+    {
+      ...jobWith(
+        [event],
+        {
+          [event]: {
+            status: "interrupted",
+            updated_at: "2026-12-08T12:11:12-03:00",
+          },
+        },
+        "interrupted",
+        {},
+        "job-created-later",
+      ),
+      created_at: "2026-12-08T12:11:00-03:00",
+    },
+  ];
+  const tied = await runDashboard({
+    jobs: equalEventTimestamps,
+    pending_events: [],
+    warnings: [],
+  });
+  assert.equal(tied.get("lane-done-count").textContent, "0");
+  assert.equal(tied.get("lane-attention-count").textContent, "1");
+  assert.match(textOf(tied.get("lane-attention-items")), /job-created-later/);
+
+  const missingEventTimestamp = await runDashboard({
+    jobs: [
+      {
+        ...jobWith(
+          [event],
+          {
+            [event]: {
+              status: "completed",
+              updated_at: "2026-12-08T12:11:12-03:00",
+            },
+          },
+          "completed",
+          {},
+          "job-with-event-time",
+        ),
+        created_at: "2026-12-08T12:10:00-03:00",
+      },
+      {
+        ...jobWith(
+          [event],
+          { [event]: { status: "failed" } },
+          "completed_with_errors",
+          {},
+          "job-with-job-time",
+        ),
+        updated_at: "2026-12-08T12:12:00-03:00",
+        created_at: "2026-12-08T12:11:00-03:00",
+      },
+    ],
+    pending_events: [],
+    warnings: [],
+  });
+  assert.equal(missingEventTimestamp.get("lane-done-count").textContent, "0");
+  assert.equal(missingEventTimestamp.get("lane-attention-count").textContent, "1");
+  assert.match(
+    textOf(missingEventTimestamp.get("lane-attention-items")),
+    /job-with-job-time/,
+  );
+});
+
+test("mantém detalhes abertos entre polls até o usuário fechá-los", async () => {
+  const event = "2026_12_04_13_15_Checkpoint_Raltton";
+  const nodes = await runDashboard({
+    jobs: [
+      jobWith(
+        [event],
+        {
+          [event]: {
+            status: "completed",
+            updated_at: "2026-12-08T13:47:09-03:00",
+          },
+        },
+        "completed",
+      ),
+    ],
+    pending_events: [],
+    warnings: [],
+  });
+
+  let details = descendants(nodes.get("lane-done-items"))
+    .find((node) => node.tagName === "details");
+  details.open = true;
+  details.dispatch("toggle");
+  await nodes.refresh();
+  details = descendants(nodes.get("lane-done-items"))
+    .find((node) => node.tagName === "details");
+  assert.equal(details.open, true);
+
+  details.open = false;
+  details.dispatch("toggle");
+  await nodes.refresh();
+  details = descendants(nodes.get("lane-done-items"))
+    .find((node) => node.tagName === "details");
+  assert.equal(details.open, false);
 });
 
 test("compacta metadados do job e evita repetir a etapa no cartão", async () => {
