@@ -1,0 +1,55 @@
+{
+  "name": "community1-python312-task-2-retry",
+  "goal": "Concluir a atualização das dependências e configuração do Community-1 em Python 3.12 após corrigir a compatibilidade TorchCodec/FFmpeg 8.",
+  "artifact": "scripts/requirements.txt",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "As dependências funcionam no macOS com FFmpeg 8, pyannote decodifica WAV pelo backend integrado, e config.yaml seleciona Community-1, falantes automáticos e fusão conservadora.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "Checks de dependências, backend de áudio, configuração e testes unitários específicos passam no runtime isolado.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "Pins e configuração são explícitos e não dependem de workarounds globais de FFmpeg.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "backend_torchcodec_e_pip_check",
+      "run": ".venv-py312-staging/bin/python -m pip check && .venv-py312-staging/bin/python -W error -c 'from pyannote.audio import Audio; from pyannote.audio.core.io import TORCHCODEC_AVAILABLE; assert TORCHCODEC_AVAILABLE; print(Audio.__name__)'",
+      "timeout_s": 300
+    },
+    {
+      "name": "wav_decodificado_pelo_pyannote",
+      "run": ".venv-py312-staging/bin/python -m pytest scripts/test_audio_backend.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "configuracao_do_modelo_e_fusao",
+      "run": ".venv-py312-staging/bin/python -c 'import yaml; d=yaml.safe_load(open(\"config.yaml\"))[\"diarizacao\"]; assert d[\"model\"] == \"pyannote/speaker-diarization-community-1\"; assert d[\"min_speakers\"] is None and d[\"max_speakers\"] is None; assert d[\"limiar_fusao\"] == 0.85'",
+      "timeout_s": 30
+    },
+    {
+      "name": "testes_unitarios_diarizacao",
+      "run": "python3.12 -m pytest scripts/test_diarizar.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-task-2-retry-2026-12-08"
+}

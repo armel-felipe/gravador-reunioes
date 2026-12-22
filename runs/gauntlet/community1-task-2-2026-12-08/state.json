@@ -1,0 +1,52 @@
+{
+  "checks": [],
+  "cycle_count": 1,
+  "failed_criteria": [],
+  "failure_reasons": [
+    "unknown review fields: ['required_fix']",
+    "decision must be approved or feedback",
+    "criteria must be an object",
+    "feedback must be a list",
+    "coverage_gaps must be a list of contract criteria"
+  ],
+  "feedback": [],
+  "last_artifact": "scripts/requirements.txt",
+  "last_review": {
+    "artifact": "scripts/requirements.txt",
+    "coverage": 0.96,
+    "coverage_gaps": [
+      "Não houve teste de decodificação nem inferência em áudio real.",
+      "Não foi demonstrado que a combinação TorchCodec 0.7.0 e FFmpeg 8.x documentada funciona no macOS."
+    ],
+    "criteria": [
+      {
+        "blocking": true,
+        "feedback": "Os pins e a configuração Community-1 estão corretos, com min/max null e limiar 0.85. Porém, a importação de pyannote avisa que o TorchCodec não carrega por falta de libavutil.59.dylib e que a decodificação de áudio integrada falhará. Como o README documenta FFmpeg 8 via Homebrew, mas o TorchCodec instalado procura bibliotecas de FFmpeg 7, a compatibilidade operacional no macOS documentado não está demonstrada.",
+        "gate": 10,
+        "name": "correcao_funcional",
+        "score": 8
+      },
+      {
+        "blocking": true,
+        "feedback": "Os checks informados passaram: pip check sem conflitos, imports exigidos, assertions de configuração, 4 testes de diarização e git diff --check. O aviso de TorchCodec não causa falha nesses checks, mas limita o que eles provam: não validam decodificação nem inferência em áudio real.",
+        "gate": 10,
+        "name": "testes",
+        "score": 10
+      },
+      {
+        "blocking": false,
+        "feedback": "Os pins explícitos tornam as versões principais reproduzíveis. A dependência operacional do TorchCodec em bibliotecas FFmpeg compatíveis precisa ficar alinhada com a configuração de sistema documentada.",
+        "gate": 8,
+        "name": "clareza_simplicidade",
+        "score": 9
+      }
+    ],
+    "decision": "fail",
+    "feedback": "A ressalva do TorchCodec é relevante e não deve ser tratada como mero aviso ignorável: o próprio aviso declara que a decodificação integrada falhará. Ela não invalida pip check nem os imports exigidos pelo contrato, mas impede atribuir nota máxima à compatibilidade funcional, especialmente porque não houve inferência em áudio real.",
+    "hard_failures": [
+      "correcao_funcional abaixo do gate bloqueante: a pilha de dependências não demonstrou decodificação de áudio funcional no macOS alvo."
+    ],
+    "required_fix": "Alinhar scripts/requirements.txt e o pré-requisito de FFmpeg documentado para macOS: selecionar uma combinação TorchCodec/FFmpeg compatível com a versão instalada via Homebrew ou ajustar explicitamente o requisito de FFmpeg para a versão suportada. Validar a correção executando decodificação e inferência Community-1 em um WAV de teste no macOS; não considerar o import bem-sucedido suficiente."
+  },
+  "status": "blocked"
+}

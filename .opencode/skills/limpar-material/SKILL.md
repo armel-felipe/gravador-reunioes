@@ -1,6 +1,6 @@
 ---
 name: limpar-material
-description: Apaga os áudios com mais de 30 dias de 99_material/<evento>/audio, mantendo transcrições e notas de cada evento. Acionar quando o usuário pedir "limpa o material", "limpa os áudios antigos" ou similar.
+description: Apaga os áudios com mais de 8 dias de 99_material/<evento>/audio, mantendo transcrições e notas de cada evento. Acionar quando o usuário pedir "limpa o material", "limpa os áudios antigos" ou similar.
 ---
 
 # Limpar Material

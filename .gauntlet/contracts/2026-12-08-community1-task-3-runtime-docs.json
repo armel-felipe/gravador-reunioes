@@ -1,0 +1,50 @@
+{
+  "name": "community1-python312-runtime-docs",
+  "goal": "Exigir Python 3.12 nos inicializadores, proteger ambientes virtuais existentes e atualizar as instruções do modelo Community-1.",
+  "artifact": "start.sh",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "start.sh exige Python 3.12, não recua silenciosamente nem substitui um .venv incompatível; host nativo usa Python 3.12; README documenta os requisitos e termos Community-1 atuais.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "Testes específicos cobrem ausência do interpretador, proteção de .venv existente e seleção do Python 3.12 pelo host; scripts têm sintaxe válida.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "Mensagens de erro e instruções são claras e os scripts não adicionam abstração desnecessária.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "testes_runtime_e_host",
+      "run": ".venv-py312-staging/bin/python -m pytest native_host/ -v",
+      "timeout_s": 300
+    },
+    {
+      "name": "sintaxe_shell",
+      "run": "bash -n start.sh native_host/native_host.sh",
+      "timeout_s": 30
+    },
+    {
+      "name": "documentacao_sem_referencias_obsoletas",
+      "run": "grep -q 'Python 3.12' README.md && grep -q 'pyannote/speaker-diarization-community-1' README.md && ! grep -Eq 'Python 3.11|speaker-diarization-3.1|segmentation-3.0|use_auth_token' README.md",
+      "timeout_s": 30
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-runtime-docs-2026-12-08"
+}

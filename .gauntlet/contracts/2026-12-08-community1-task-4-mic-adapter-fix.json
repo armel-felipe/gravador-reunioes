@@ -1,0 +1,40 @@
+{
+  "name": "community1-mic-output-adapter-fix",
+  "goal": "Adaptar o diarizador auxiliar do microfone ao retorno DiarizeOutput do pyannote.audio 4.2, mantendo compatibilidade com Annotation direta.",
+  "artifact": "scripts/mapear_microfone.py",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "_diarizar extrai speaker_diarization quando Pipeline retorna DiarizeOutput e preserva suporte a Annotation direta e o formato interno de segmentos.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "Teste de regressão reproduz AttributeError com DiarizeOutput antes da correção e passa depois; suíte de fusão/microfone passa.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "O adaptador é pequeno, explícito e não mascara resultados sem diarização iterável.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "testes_fusao_e_microfone",
+      "run": ".venv-py312-staging/bin/python -m pytest scripts/test_fundir.py scripts/test_mapear_microfone.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-mic-adapter-fix-2026-12-08"
+}

@@ -1,0 +1,40 @@
+{
+  "name": "community1-python312-embeddings-mic",
+  "goal": "Adaptar o carregamento de embeddings e a diarização auxiliar do microfone às APIs pyannote.audio 4.2, preservando a fusão conservadora e a decisão unknown.",
+  "artifact": "scripts/fundir.py",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "O modelo de embeddings carrega com a autenticação suportada por pyannote.audio 4.2 e os fluxos de fusão/microfone mantêm o contrato e as políticas conservadoras existentes.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "Os testes de fusão, extração de embeddings e mapeamento do microfone passam no ambiente Python 3.12 staging.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "A adaptação fica localizada, sem duplicar interfaces nem adicionar fallbacks silenciosos.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "testes_fusao_e_microfone",
+      "run": ".venv-py312-staging/bin/python -m pytest scripts/test_fundir.py scripts/test_mapear_microfone.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-embeddings-mic-2026-12-08"
+}

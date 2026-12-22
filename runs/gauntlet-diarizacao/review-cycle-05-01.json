@@ -1,0 +1,19 @@
+{
+  "decision": "approved",
+  "coverage": 1,
+  "criteria": {
+    "fusao_com_evidencia": 10,
+    "sem_fusao_em_cadeia": 10,
+    "fragmentos_com_confianca": 10,
+    "auditoria_das_decisoes": 7
+  },
+  "hard_failures": [],
+  "feedback": [
+    {
+      "criterion": "auditoria_das_decisoes",
+      "kind": "optional_suggestion",
+      "fix": "Add explicit audit reasons for speakers kept separate during fusion because their embeddings are missing or invalid. In fragment absorption, distinguish a missing destination embedding from insufficient similarity instead of filtering it out and reporting similarity_insuficiente."
+    }
+  ],
+  "artifact": "scripts/fundir.py"
+}

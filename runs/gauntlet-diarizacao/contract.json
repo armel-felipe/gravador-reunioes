@@ -1,0 +1,43 @@
+{
+  "name": "diarizacao-conservadora",
+  "goal": "Corrigir o pós-processamento da diarização para unir rótulos duplicados com evidência forte sem fundir participantes distintos ou absorver fragmentos sem confiança suficiente.",
+  "artifact": "scripts/fundir.py",
+  "criteria": [
+    {
+      "name": "fusao_com_evidencia",
+      "description": "Rótulos só são fundidos quando a similaridade atende ao limiar conservador configurado; rótulos abaixo do limiar permanecem separados.",
+      "gate": 10
+    },
+    {
+      "name": "sem_fusao_em_cadeia",
+      "description": "Similaridades entre pares não formam uma fusão transitiva quando não há evidência suficiente entre todos os membros dos clusters.",
+      "gate": 10
+    },
+    {
+      "name": "fragmentos_com_confianca",
+      "description": "Fragmentos curtos só são absorvidos quando há similaridade absoluta suficiente; sem evidência, permanecem separados.",
+      "gate": 10
+    },
+    {
+      "name": "auditoria_das_decisoes",
+      "description": "O pipeline registra contagens, limiares, fusões aceitas e rótulos mantidos por baixa confiança em relatório verificável.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "pytest-projeto",
+      "run": ".venv/bin/python -m pytest scripts/ server/ native_host/ -v",
+      "timeout_s": 600
+    },
+    {
+      "name": "node-extension",
+      "run": "node --test extension/*.test.js",
+      "timeout_s": 300
+    }
+  ],
+  "persistence_dir": "runs/gauntlet-diarizacao",
+  "run_id": "diarizacao-conservadora-05"
+}

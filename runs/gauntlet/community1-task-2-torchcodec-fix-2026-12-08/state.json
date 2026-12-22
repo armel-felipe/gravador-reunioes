@@ -1,0 +1,40 @@
+{
+  "advisory": [],
+  "artifact_fingerprint": "sha256:324a9f092fa9c8577c09f4bb96233d076b6f181667c6219083d9ac9b245fff92",
+  "checks": [
+    {
+      "exit_code": 0,
+      "name": "decodificacao_torchcodec_pyannote",
+      "output": ".                                                                        [100%]\n1 passed in 3.48s",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "dependencias_sem_conflitos",
+      "output": "No broken requirements found.",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "diff_sem_erro_de_whitespace",
+      "output": "",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "human_signoff": "pending",
+  "last_artifact": "scripts/requirements.txt",
+  "last_review": {
+    "artifact": "scripts/requirements.txt",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 8,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  },
+  "status": "approved"
+}

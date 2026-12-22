@@ -6,6 +6,7 @@ import sys
 import subprocess
 import threading
 import time
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -266,6 +267,99 @@ def test_list_recent_job_statuses_rejects_jobs_root_outside_material(tmp_path):
 
     assert result["jobs"] == []
     assert any("link simbólico" in warning for warning in result["warnings"])
+
+
+def test_list_recent_marks_deleted_event_and_persists_manifest(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job["status"] = "completed"
+    job["events_state"][event]["status"] = "completed"
+    save_job(tmp_path, job)
+    shutil.rmtree(tmp_path / "99_material" / event)
+
+    result = list_recent_job_statuses(tmp_path)
+
+    assert result["jobs"][0]["status"] == "deleted"
+    assert result["jobs"][0]["events_state"][event]["status"] == "deleted"
+    manifest_path = tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json"
+    persisted = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert persisted["status"] == "deleted"
+    assert persisted["events_state"][event]["status"] == "deleted"
+
+
+def test_list_recent_does_not_mark_active_event_deleted(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job["status"] = "running"
+    job["events_state"][event]["status"] = "running"
+    save_job(tmp_path, job)
+    shutil.rmtree(tmp_path / "99_material" / event)
+
+    result = list_recent_job_statuses(tmp_path)
+
+    assert result["jobs"][0]["status"] == "running"
+    assert result["jobs"][0]["events_state"][event]["status"] == "running"
+
+
+def test_list_recent_marks_only_removed_event_deleted_in_multi_event_job(tmp_path):
+    first = "2026_10_21_09_00_reuniao"
+    second = "2026_10_22_09_00_reuniao"
+    project_with_event(tmp_path, first)
+    second_audio = tmp_path / "99_material" / second / "audio"
+    second_audio.mkdir(parents=True)
+    (second_audio / f"{second}.wav").write_bytes(b"fixture")
+    job = _create_job(tmp_path, [first, second])
+    job["status"] = "completed"
+    for event in (first, second):
+        job["events_state"][event]["status"] = "completed"
+    save_job(tmp_path, job)
+    shutil.rmtree(tmp_path / "99_material" / first)
+
+    result = list_recent_job_statuses(tmp_path)
+
+    listed = result["jobs"][0]
+    assert listed["status"] == "completed"
+    assert listed["events_state"][first]["status"] == "deleted"
+    assert listed["events_state"][second]["status"] == "completed"
+    persisted = json.loads(
+        (tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json")
+        .read_text(encoding="utf-8")
+    )
+    assert persisted["status"] == "completed"
+    assert persisted["events_state"][first]["status"] == "deleted"
+
+
+def test_list_recent_does_not_mark_existing_event_without_audio_deleted(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job["status"] = "completed"
+    job["events_state"][event]["status"] = "completed"
+    save_job(tmp_path, job)
+    (tmp_path / "99_material" / event / "audio" / f"{event}.wav").unlink()
+
+    result = list_recent_job_statuses(tmp_path)
+
+    assert result["jobs"][0]["status"] == "completed"
+    assert result["jobs"][0]["events_state"][event]["status"] == "completed"
+
+
+def test_list_recent_isolates_manifest_with_non_string_event(tmp_path):
+    event = "2026_10_21_09_00_reuniao"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job["status"] = "completed"
+    job["events_state"][event]["status"] = "completed"
+    job["events"] = [event, {"invalid": "event"}]
+    save_job(tmp_path, job)
+    shutil.rmtree(tmp_path / "99_material" / event)
+
+    result = list_recent_job_statuses(tmp_path)
+
+    assert result["jobs"][0]["status"] == "completed"
+    assert result["jobs"][0]["events"] == [event, {"invalid": "event"}]
 
 
 def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):

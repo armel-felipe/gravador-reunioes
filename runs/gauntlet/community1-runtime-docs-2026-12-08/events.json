@@ -1,0 +1,53 @@
+[
+  {
+    "artifact": "start.sh",
+    "cycle": 1,
+    "event": "cycle-start"
+  },
+  {
+    "cycle": 1,
+    "event": "deterministic-checks",
+    "results": [
+      {
+        "exit_code": 0,
+        "name": "testes_runtime_e_host",
+        "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.12.13, pytest-8.4.2, pluggy-1.7.0 -- /Users/mac/.local/share/opencode/worktree/23549b/community1-diarization-design/.venv-py312-staging/bin/python\ncachedir: .pytest_cache\nrootdir: /Users/mac/.local/share/opencode/worktree/23549b/community1-diarization-design\nplugins: platformdirs-4.14.9, anyio-4.16.0\ncollecting ... collected 9 items\n\nnative_host/test_runtime_scripts.py::test_start_fails_clearly_without_python312_before_creating_venv PASSED [ 11%]\nnative_host/test_runtime_scripts.py::test_start_preserves_existing_venv_when_python_is_not_312 PASSED [ 22%]\nnative_host/test_runtime_scripts.py::test_native_host_executes_python312_explicitly PASSED [ 33%]\nnative_host/test_server_control.py::ServerControllerTests::test_native_message_loop_reads_and_writes_length_prefixed_json PASSED [ 44%]\nnative_host/test_server_control.py::ServerControllerTests::test_start_does_not_submit_when_server_is_online PASSED [ 55%]\nnative_host/test_server_control.py::ServerControllerTests::test_start_quotes_project_root_with_spaces PASSED [ 66%]\nnative_host/test_server_control.py::ServerControllerTests::test_start_submits_and_waits_until_health_is_online PASSED [ 77%]\nnative_host/test_server_control.py::ServerControllerTests::test_stop_is_idempotent_when_server_is_already_offline PASSED [ 88%]\nnative_host/test_server_control.py::ServerControllerTests::test_unknown_action_never_runs_a_command PASSED [100%]\n\n============================== 9 passed in 0.47s ===============================",
+        "status": "pass"
+      },
+      {
+        "exit_code": 0,
+        "name": "sintaxe_shell",
+        "output": "",
+        "status": "pass"
+      },
+      {
+        "exit_code": 0,
+        "name": "documentacao_sem_referencias_obsoletas",
+        "output": "",
+        "status": "pass"
+      },
+      {
+        "exit_code": 0,
+        "name": "diff_sem_erro_de_whitespace",
+        "output": "",
+        "status": "pass"
+      }
+    ]
+  },
+  {
+    "cycle": 1,
+    "event": "review",
+    "review": {
+      "artifact": "start.sh",
+      "coverage": 1.0,
+      "criteria": {
+        "clareza_simplicidade": 8,
+        "correcao_funcional": 10,
+        "testes": 10
+      },
+      "decision": "approved",
+      "feedback": [],
+      "hard_failures": []
+    }
+  }
+]

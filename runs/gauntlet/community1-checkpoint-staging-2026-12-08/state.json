@@ -1,0 +1,12 @@
+{
+  "checks": [],
+  "cycle_count": 1,
+  "failed_criteria": [],
+  "failure_reasons": [
+    "artifact does not exist"
+  ],
+  "feedback": [],
+  "last_artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1/report.json",
+  "last_review": {},
+  "status": "blocked"
+}

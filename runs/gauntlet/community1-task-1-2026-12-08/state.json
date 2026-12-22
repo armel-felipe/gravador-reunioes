@@ -1,0 +1,34 @@
+{
+  "advisory": [],
+  "artifact_fingerprint": "sha256:f5f0fa2e87f2ece214397c87f1dbb9e50144d4222dd0606d3ce633708bc0266f",
+  "checks": [
+    {
+      "exit_code": 0,
+      "name": "testes_especificos_diarizacao",
+      "output": "....                                                                     [100%]\n4 passed in 0.02s",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "diff_sem_erro_de_whitespace",
+      "output": "",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "human_signoff": "pending",
+  "last_artifact": "scripts/02_diarizar.py",
+  "last_review": {
+    "artifact": "scripts/02_diarizar.py",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 9,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  },
+  "status": "approved"
+}

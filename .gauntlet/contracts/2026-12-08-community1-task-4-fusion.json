@@ -1,0 +1,45 @@
+{
+  "name": "community1-checkpoint-fusion-staging",
+  "goal": "Avaliar a fusão conservadora dos rótulos Community-1 já produzidos, salvando decisões auditáveis em um staging separado.",
+  "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01/report.json",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "A fusão usa embeddings/evidências do pipeline e somente aceita decisões que atendem aos limiares conservadores; rótulos incertos permanecem separados e nenhum nome é inferido.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "O JSON fundido e o relatório são válidos, contabilizam rótulos antes/depois e decisões, e preservam o áudio original.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "As decisões automáticas e os rótulos preservados ficam registrados com motivos, sem exigir quantidade fixa de falantes.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "relatorio_e_diarizacao_fundida_validos",
+      "run": ".venv-py312-staging/bin/python - <<'PY'\nimport json, math\nfrom pathlib import Path\nbase=Path('runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01')\nr=json.loads((base/'report.json').read_text())\ns=json.loads((base/'diarizacao_fundida.json').read_text())\nassert r['source_model']=='pyannote/speaker-diarization-community-1'\nassert r['speakers_before'] > 0 and r['speakers_after'] == len({x['speaker'] for x in s})\nassert 0 < r['speakers_after'] <= r['speakers_before']\nassert r['source_sha256_before']==r['source_sha256_after'] and len(r['source_sha256_before'])==64\nassert r['output_dir']==str(base)\nfor x in s:\n    assert math.isfinite(x['start']) and math.isfinite(x['end']) and x['start'] < x['end']\n    assert isinstance(x['speaker'], str) and x['speaker'].startswith('SPEAKER_')\nfor d in r['fusion_decisions']:\n    if d.get('tipo')=='fundidos': assert d.get('limiar',0) >= 0.85\nfor d in r['fragment_decisions']:\n    if d.get('tipo')=='absorção_fragmento': assert d.get('limiar',0) >= 0.85\nassert not any(k in r for k in ('names','speaker_names','participants'))\nprint('speakers:', r['speakers_before'], '->', r['speakers_after'], 'accepted:', r['accepted_merges'])\nPY",
+      "timeout_s": 60
+    },
+    {
+      "name": "staging_sem_notas_ou_token",
+      "run": "test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01/notas.md && test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01/HUGGINGFACE_TOKEN",
+      "timeout_s": 15
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-checkpoint-fusion-2026-12-08"
+}

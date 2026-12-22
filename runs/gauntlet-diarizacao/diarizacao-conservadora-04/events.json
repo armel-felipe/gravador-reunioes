@@ -1,0 +1,50 @@
+[
+  {
+    "artifact": "scripts/fundir.py",
+    "cycle": 1,
+    "event": "cycle-start"
+  },
+  {
+    "cycle": 1,
+    "event": "deterministic-checks",
+    "results": []
+  },
+  {
+    "cycle": 1,
+    "event": "review",
+    "review": {
+      "artifact": "scripts/fundir.py",
+      "coverage": 0.9,
+      "coverage_gaps": [
+        "Os testes cobrem incompatibilidade dimensional entre dois rótulos isolados, mas não incompatibilidade dentro de um cluster de destino com múltiplos membros durante absorção."
+      ],
+      "criteria": {
+        "auditoria_das_decisoes": 7,
+        "fragmentos_com_confianca": 8,
+        "fusao_com_evidencia": 8,
+        "sem_fusao_em_cadeia": 10
+      },
+      "decision": "feedback",
+      "feedback": [
+        {
+          "criterion": "fragmentos_com_confianca",
+          "fix": "Em absorver_fragmentos, trate explicitamente qualquer comparação incompatível entre o fragmento e os membros do destino antes de agregar pontuações; não passe None para min(). Preserve o fragmento e registre um motivo específico para embeddings incompatíveis. Acrescente um teste com um cluster de destino contendo membros de dimensões diferentes.",
+          "kind": "required_fix"
+        },
+        {
+          "criterion": "auditoria_das_decisoes",
+          "fix": "Audite incompatibilidade dimensional durante absorção com motivo explícito. O relatório guarda decisões e contagens de speakers antes/depois, mas não inclui contagens explícitas de merges aceitos nem de fragmentos preservados; inclua essas contagens conforme o contrato.",
+          "kind": "required_fix"
+        },
+        {
+          "criterion": "fusao_com_evidencia",
+          "fix": "Acrescente um teste de integração da fusão seguida de absorção para confirmar que incompatibilidade dimensional não interrompe o fluxo nem altera os rótulos preservados.",
+          "kind": "optional_suggestion"
+        }
+      ],
+      "hard_failures": [
+        "Em scripts/fundir.py, absorver_fragmentos pode lançar TypeError ao calcular min() se um cluster de destino tiver embeddings válidos de dimensões diferentes: _similaridade retorna None para o par incompatível, e min() compara esse None com uma pontuação float. Isso deixa embeddings finitos e não nulos incompatíveis capazes de interromper a absorção sem preservar o resultado."
+      ]
+    }
+  }
+]

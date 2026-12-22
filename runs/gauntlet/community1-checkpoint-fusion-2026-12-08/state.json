@@ -1,0 +1,40 @@
+{
+  "advisory": [],
+  "artifact_fingerprint": "sha256:ee112ab54fe8b8d0ba1be6540c1acfb1b9990ba428c2b93258383d4499419035",
+  "checks": [
+    {
+      "exit_code": 0,
+      "name": "relatorio_e_diarizacao_fundida_validos",
+      "output": "speakers: 5 -> 5 accepted: 0",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "staging_sem_notas_ou_token",
+      "output": "",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "diff_sem_erro_de_whitespace",
+      "output": "",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "human_signoff": "pending",
+  "last_artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01/report.json",
+  "last_review": {
+    "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_fusion_01/report.json",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 8,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  },
+  "status": "approved"
+}

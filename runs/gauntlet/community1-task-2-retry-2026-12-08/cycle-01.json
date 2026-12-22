@@ -1,0 +1,19 @@
+{
+  "idempotency_key": [
+    "community1-task-2-retry-2026-12-08",
+    "scripts/requirements.txt",
+    1
+  ],
+  "review": {
+    "artifact": "scripts/requirements.txt",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 9,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "checks": [
+    {
+      "exit_code": 1,
+      "name": "relatorio_mic_valido",
+      "output": "Traceback (most recent call last):\n  File \"<stdin>\", line 9, in <module>\nAssertionError",
+      "status": "fail"
+    },
+    {
+      "exit_code": 0,
+      "name": "staging_sem_notas_ou_token",
+      "output": "",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "diff_sem_erro_de_whitespace",
+      "output": "",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "failed_criteria": [],
+  "failure_reasons": [
+    "check failed: relatorio_mic_valido"
+  ],
+  "feedback": [],
+  "last_artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_01/report.json",
+  "last_review": {},
+  "status": "blocked"
+}

@@ -1,0 +1,21 @@
+{
+  "decision": "feedback",
+  "coverage": 1,
+  "criteria": {
+    "fusao_com_evidencia": 7,
+    "sem_fusao_em_cadeia": 10,
+    "fragmentos_com_confianca": 10,
+    "auditoria_das_decisoes": 8
+  },
+  "hard_failures": [
+    "Embeddings válidos individualmente, mas com dimensões diferentes, causam exceção em np.dot durante fundir_por_similaridade_com_auditoria; em vez de manter os rótulos separados e auditar a falta de comparação, o processamento pode falhar."
+  ],
+  "feedback": [
+    {
+      "criterion": "fusao_com_evidencia",
+      "kind": "required_fix",
+      "fix": "Valide que os vetores comparados têm o mesmo formato antes de calcular o produto escalar em similaridade_minima. Se forem incompatíveis, trate a similaridade como indisponível, mantenha os clusters separados e registre a decisão na auditoria. Inclua um teste com embeddings de dimensões diferentes."
+    }
+  ],
+  "artifact": "scripts/fundir.py"
+}

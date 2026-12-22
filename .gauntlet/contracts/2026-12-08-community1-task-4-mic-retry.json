@@ -1,0 +1,45 @@
+{
+  "name": "community1-checkpoint-microphone-staging-retry",
+  "goal": "Repetir o mapeamento auxiliar do microfone após adaptar o retorno DiarizeOutput do pyannote 4.2, preservando fontes e staging anterior.",
+  "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/report.json",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "O canal do microfone é diarizado e comparado com a saída Community-1 fundida, produzindo matched ou unknown por evidência sem inferir nomes.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "Relatório e mapa são válidos, os hashes de WAV/PCM/diarização não mudam e os checks determinísticos passam.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "O staging registra status, motivo e candidatos sem nomear participantes nem incluir credenciais.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "relatorio_mic_valido",
+      "run": ".venv-py312-staging/bin/python - <<'PY'\nimport json\nfrom pathlib import Path\nbase=Path('runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02')\nr=json.loads((base/'report.json').read_text())\nm=json.loads((base/'mapa_mic.json').read_text())\nassert r['source_model']=='pyannote/speaker-diarization-community-1'\nassert r['output_dir']==str(base)\nassert m['status'] in {'matched','unknown'}\nassert not str(m.get('reason','')).startswith('erro:')\nassert r['audio_sha256_before']==r['audio_sha256_after']\nassert r['mic_pcm_sha256_before']==r['mic_pcm_sha256_after']\nassert r['diarization_sha256_before']==r['diarization_sha256_after']\nassert isinstance(m.get('candidates'),list)\nassert not any(k in m for k in ('name','speaker_name','participant'))\nprint('microphone map:', m['status'], m.get('reason'), 'candidates:', len(m['candidates']))\nPY",
+      "timeout_s": 60
+    },
+    {
+      "name": "staging_sem_notas_ou_token",
+      "run": "test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/notas.md && test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/HUGGINGFACE_TOKEN",
+      "timeout_s": 15
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-checkpoint-mic-retry-02-2026-12-08"
+}

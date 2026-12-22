@@ -1,0 +1,19 @@
+{
+  "idempotency_key": [
+    "community1-checkpoint-mic-retry-02-2026-12-08",
+    "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/report.json",
+    1
+  ],
+  "review": {
+    "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/report.json",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 8,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  }
+}

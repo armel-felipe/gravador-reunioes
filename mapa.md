@@ -52,7 +52,7 @@ A fonte canônica de manutenção é `.opencode/skills/{skill}/SKILL.md` — a g
 
 **O que faz:**
 1. Roda `05_limpar.py`
-2. Apaga a pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias (padrão: 5)
+2. Apaga a pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias (padrão: 8; usa o mtime do WAV mais recente e exige nota final)
 3. **Mantém** transcrições e notas de cada evento
 4. Reporta quantos arquivos foram apagados e o espaço liberado
 
@@ -142,7 +142,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | `limpar.py` | Lógica pura de limpeza (testável, usada pelo `05_limpar.py`) |
 | `pendentes.py` | Lógica de listagem de pendentes (testável, usada pelo `06_pendentes.py`) |
 | `processamento.py` | Manifestos, locks por evento, validação de etapas, logs e worker sequencial dos jobs locais |
-| `job_status.py` | Leitura resiliente, reconciliação com `launchd` e ordenação dos jobs para CLI e painel |
+| `job_status.py` | Listagem e reconciliação resiliente dos jobs: consulta `launchd`, marca como `deleted` eventos terminais com pasta removida e ordena para CLI/painel |
 | `test_processamento.py` | Testes de persistência, retomada, lotes, status e submissão do launchd |
 | `test_alinhar.py` | Testes do alinhamento |
 | `test_notas.py` | Testes de prompts, lista de participantes e geração de notas |
@@ -159,11 +159,12 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | Arquivo | Função |
 |---|---|
 | `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
-| `dashboard.py` | Painel somente leitura: `GET /painel`, `GET /api/jobs` e rotas seguras para transcrição/notas; limita a 20 jobs, isola manifestos inválidos e oculta eventos já processados sem áudio |
-| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; interface responsiva com polling de 3 segundos, filtros por data/status e estados de conexão, vazio, erro e conclusão |
+| `dashboard.py` | `GET /painel`, `GET /api/jobs` (jobs e `pending_events`) e rotas seguras para transcrição/notas; limita a 20 jobs, isola manifestos inválidos, reconcilia eventos removidos como `deleted` e oculta estados deletados/arquivados |
+| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; interface responsiva com seção Pendentes independente dos filtros de jobs, polling de 3 segundos, seletor local de período (últimos X dias/semanas/meses ou intervalo inclusivo personalizado), seleção múltipla de status, assets com URLs versionadas contra cache obsoleto e estados de conexão, vazio, erro e conclusão |
 | `audio_store.py` | `AudioStore`: salva os brutos (`.pcm` de cada canal em `bruto/`) e mixa em `.wav` 16kHz mono via ffmpeg |
 | `test_audio_store.py` | Teste do fluxo de armazenamento + mixagem |
-| `test_dashboard.py` | Testes da API, links de artefatos, segurança de caminhos, ocultação de áudio retido e contrato dos assets |
+| `test_dashboard.py` | Testes da API, lista de pendências, links de artefatos, segurança de caminhos, ocultação de áudio retido e contrato dos assets |
+| `dashboard.test.js` | Testes de renderização da contagem, dos eventos pendentes e do estado vazio |
 | `dashboard_filters.test.js` | Testes Node da extração de data, agrupamento de etapas e filtragem seletiva de jobs/eventos |
 | `requirements.txt` | Dependências do servidor (fastapi, uvicorn, websockets, pytest) |
 
@@ -230,5 +231,5 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 [Painel] http://127.0.0.1:8765/painel → acompanha jobs e abre artefatos (polling 3s)
     │
     ▼
-[Automação diária 08:00] skill limpar-material → apaga áudios > 30 dias
+[Automação diária 08:00] skill limpar-material → apaga áudios > 8 dias
 ```

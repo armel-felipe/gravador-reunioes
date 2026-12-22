@@ -1,4 +1,4 @@
-"""Resilient, read-only views of durable processing jobs."""
+"""Resilient status views and deletion reconciliation for processing jobs."""
 
 from __future__ import annotations
 
@@ -7,12 +7,25 @@ import subprocess
 from pathlib import Path
 
 try:
-    from processamento import _material_root, jobs_root
+    from processamento import (
+        _atomic_write_json,
+        _material_root,
+        _now,
+        jobs_root,
+        validate_event_name,
+    )
 except ModuleNotFoundError:  # Imported as scripts.job_status by the FastAPI app.
-    from scripts.processamento import _material_root, jobs_root
+    from scripts.processamento import (
+        _atomic_write_json,
+        _material_root,
+        _now,
+        jobs_root,
+        validate_event_name,
+    )
 
 
 ACTIVE_STATUSES = {"queued", "running"}
+NONTERMINAL_EVENT_STATUSES = ACTIVE_STATUSES | {"awaiting_speaker_review"}
 
 
 def _reconciliation_failure_view(job: dict, message: str) -> dict:
@@ -80,6 +93,67 @@ def effective_job_status(
     return view
 
 
+def _reconcile_deleted_events(
+    project_root: Path,
+    manifest_path: Path,
+    jobs_root_path: Path,
+    job: dict,
+) -> bool:
+    """Persist deleted state for terminal events whose directories are gone."""
+    if job.get("status") in NONTERMINAL_EVENT_STATUSES:
+        return False
+    if manifest_path.is_symlink() or not manifest_path.resolve().is_relative_to(
+        jobs_root_path
+    ):
+        return False
+
+    events = job.get("events")
+    states = job.get("events_state")
+    if not isinstance(events, list):
+        return False
+    if not isinstance(states, dict):
+        states = {}
+        job["events_state"] = states
+
+    material_root = _material_root(project_root).resolve()
+    changed = False
+    for event in events:
+        try:
+            event = validate_event_name(event)
+        except ValueError:
+            continue
+        state = states.get(event)
+        if not isinstance(state, dict):
+            state = {}
+            states[event] = state
+        if (
+            job.get("status") in NONTERMINAL_EVENT_STATUSES
+            or state.get("status") in NONTERMINAL_EVENT_STATUSES
+        ):
+            continue
+
+        event_dir = material_root / event
+        if event_dir.is_symlink() or event_dir.is_dir():
+            continue
+        if state.get("status") != "deleted":
+            state["status"] = "deleted"
+            changed = True
+
+    if not changed:
+        return False
+
+    if events and all(
+        isinstance(event, str)
+        and isinstance(states.get(event), dict)
+        and states[event].get("status") == "deleted"
+        for event in events
+    ):
+        job["status"] = "deleted"
+    job["updated_at"] = _now()
+    _atomic_write_json(manifest_path, job)
+    return True
+
+
 def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
     root, error = _confined_jobs_root(project_root)
     if root is None:
@@ -111,6 +185,7 @@ def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
         ):
             warnings.append(f"manifesto incompleto: {path.name}")
             continue
+        _reconcile_deleted_events(project_root, path, root, job)
         jobs.append(job)
     return jobs, warnings
 
@@ -118,10 +193,15 @@ def _read_job_manifests(project_root: Path) -> tuple[list[dict], list[str]]:
 def list_recent_job_statuses(
     project_root: Path,
     command_runner=subprocess.run,
-    limit: int = 20,
+    limit: int | None = 20,
 ) -> dict:
-    """List recent jobs, isolating malformed manifests from valid results."""
-    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0:
+    """List recent jobs, isolating malformed manifests from valid results.
+
+    Pass ``limit=None`` to return every reconciled job.
+    """
+    if limit is not None and (
+        not isinstance(limit, int) or isinstance(limit, bool) or limit < 0
+    ):
         raise ValueError("limite de jobs inválido")
 
     jobs, warnings = _read_job_manifests(project_root)
@@ -131,4 +211,7 @@ def list_recent_job_statuses(
     ]
     views.sort(key=lambda job: job.get("created_at", ""), reverse=True)
     views.sort(key=lambda job: 0 if job.get("status") in ACTIVE_STATUSES else 1)
-    return {"jobs": views[:limit], "warnings": warnings}
+    return {
+        "jobs": views if limit is None else views[:limit],
+        "warnings": warnings,
+    }

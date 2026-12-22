@@ -1,0 +1,41 @@
+[
+  {
+    "artifact": "scripts/fundir.py",
+    "cycle": 1,
+    "event": "cycle-start"
+  },
+  {
+    "cycle": 1,
+    "event": "deterministic-checks",
+    "results": [
+      {
+        "exit_code": 0,
+        "name": "testes_fusao_e_microfone",
+        "output": ".............................................                            [100%]\n45 passed in 3.51s",
+        "status": "pass"
+      },
+      {
+        "exit_code": 0,
+        "name": "diff_sem_erro_de_whitespace",
+        "output": "",
+        "status": "pass"
+      }
+    ]
+  },
+  {
+    "cycle": 1,
+    "event": "review",
+    "review": {
+      "artifact": "scripts/fundir.py",
+      "coverage": 1.0,
+      "criteria": {
+        "clareza_simplicidade": 8,
+        "correcao_funcional": 10,
+        "testes": 10
+      },
+      "decision": "approved",
+      "feedback": [],
+      "hard_failures": []
+    }
+  }
+]

@@ -19,13 +19,24 @@ const warningsElement = document.querySelector("#warnings");
 const connectionElement = document.querySelector("#connection-status");
 const updatedElement = document.querySelector("#last-updated");
 const refreshElement = document.querySelector("#refresh");
-const dateFilterElement = document.querySelector("#date-filter");
+const pendingCountElement = document.querySelector("#pending-count");
+const pendingEventsElement = document.querySelector("#pending-events");
+const periodFilterElement = document.querySelector("#period-filter");
+const periodSummaryElement = document.querySelector("#period-summary");
+const periodAmountElement = document.querySelector("#period-amount");
+const periodUnitElement = document.querySelector("#period-unit");
+const periodFromElement = document.querySelector("#period-from");
+const periodToElement = document.querySelector("#period-to");
+const periodErrorElement = document.querySelector("#period-error");
 const statusFilterElement = document.querySelector("#status-filter");
+const statusSummaryElement = document.querySelector("#status-filter-summary");
 
 let hasRenderedJobs = false;
 let requestSequence = 0;
 let activeController = null;
 let lastJobs = [];
+let dateFrom = "";
+let dateTo = "";
 
 function text(value) {
   return value === null || value === undefined ? "" : String(value);
@@ -49,6 +60,23 @@ function renderWarnings(warnings) {
   const list = element("ul");
   warnings.forEach((warning) => list.append(element("li", "", warning)));
   warningsElement.append(list);
+}
+
+function renderPendingEvents(events) {
+  const pendingEvents = Array.isArray(events)
+    ? events.filter((event) => typeof event === "string")
+    : [];
+  pendingCountElement.textContent = String(pendingEvents.length);
+  pendingEventsElement.replaceChildren();
+  if (pendingEvents.length === 0) {
+    pendingEventsElement.append(
+      element("li", "empty", "Nenhum evento pendente."),
+    );
+    return;
+  }
+  pendingEvents.forEach((event) => {
+    pendingEventsElement.append(element("li", "pending-event", event));
+  });
 }
 
 function renderArtifacts(container, artifacts) {
@@ -140,11 +168,83 @@ function displayJobStatus(job) {
   return statuses.size === 1 ? [...statuses][0] : job.status;
 }
 
+function dateLabel(value) {
+  if (!value) return "";
+  const [year, month, day] = value.split("-");
+  return `${day}/${month}/${year}`;
+}
+
+function customPeriodLabel(dateFrom, dateTo) {
+  if (dateFrom && dateTo) {
+    return `Período: ${dateLabel(dateFrom)}–${dateLabel(dateTo)}`;
+  }
+  if (dateFrom) return `Período: desde ${dateLabel(dateFrom)}`;
+  if (dateTo) return `Período: até ${dateLabel(dateTo)}`;
+  return "Período: todo o período";
+}
+
+function applyPeriodRange(range, label) {
+  dateFrom = range.dateFrom;
+  dateTo = range.dateTo;
+  periodFromElement.value = dateFrom;
+  periodToElement.value = dateTo;
+  periodSummaryElement.textContent = label;
+  periodErrorElement.hidden = true;
+  periodFilterElement.open = false;
+  periodSummaryElement.focus();
+  renderFilteredJobs();
+}
+
+function applyRelativePeriod() {
+  if (!periodAmountElement.reportValidity()) return;
+  const amount = Number(periodAmountElement.value);
+  const unit = periodUnitElement.value;
+  const range = dashboardFilters.relativeDateRange(amount, unit);
+  if (!range) {
+    periodErrorElement.textContent = "Informe um período válido.";
+    periodErrorElement.hidden = false;
+    return;
+  }
+
+  const unitLabel = {
+    days: amount === 1 ? "dia" : "dias",
+    weeks: amount === 1 ? "semana" : "semanas",
+    months: amount === 1 ? "mês" : "meses",
+  }[unit];
+  const prefix = amount === 1
+    ? unit === "days"
+      ? "Último"
+      : "Última"
+    : "Últimos";
+  applyPeriodRange(range, `Período: ${prefix} ${amount} ${unitLabel}`);
+}
+
+function applyCustomPeriod() {
+  const range = {
+    dateFrom: periodFromElement.value,
+    dateTo: periodToElement.value,
+  };
+  if (range.dateFrom && range.dateTo && range.dateFrom > range.dateTo) {
+    periodErrorElement.textContent =
+      "A data inicial não pode ser posterior à data final.";
+    periodErrorElement.hidden = false;
+    return;
+  }
+  applyPeriodRange(range, customPeriodLabel(range.dateFrom, range.dateTo));
+}
+
 function renderFilteredJobs() {
+  const statuses = [
+    ...statusFilterElement.querySelectorAll('input[type="checkbox"]:checked'),
+  ].map((checkbox) => checkbox.value);
+  statusSummaryElement.textContent = statuses.length
+    ? `Status: ${statuses.length} selecionado${statuses.length === 1 ? "" : "s"}`
+    : "Status: todos";
   renderJobs(
     dashboardFilters.filterJobs(lastJobs, {
-      date: dateFilterElement.value,
-      status: statusFilterElement.value,
+      dateFrom,
+      dateTo,
+      statuses,
     }),
   );
 }
@@ -169,6 +269,7 @@ async function refresh() {
     const payload = await response.json();
     if (requestId !== requestSequence) return;
     renderWarnings(payload.warnings || []);
+    renderPendingEvents(payload.pending_events || []);
     lastJobs = payload.jobs || [];
     renderFilteredJobs();
     updatedElement.textContent = `Última atualização: ${new Date().toLocaleTimeString()}`;
@@ -187,7 +288,21 @@ async function refresh() {
 }
 
 refreshElement.addEventListener("click", refresh);
-dateFilterElement.addEventListener("input", renderFilteredJobs);
+document
+  .querySelector("#apply-relative-period")
+  .addEventListener("click", applyRelativePeriod);
+document
+  .querySelector("#apply-custom-period")
+  .addEventListener("click", applyCustomPeriod);
+document.querySelector("#clear-period").addEventListener("click", () =>
+  applyPeriodRange({ dateFrom: "", dateTo: "" }, "Período: todo o período"),
+);
+periodFromElement.addEventListener("input", () => {
+  periodErrorElement.hidden = true;
+});
+periodToElement.addEventListener("input", () => {
+  periodErrorElement.hidden = true;
+});
 statusFilterElement.addEventListener("change", renderFilteredJobs);
 refresh();
 window.setInterval(refresh, POLL_INTERVAL_MS);

@@ -1,0 +1,40 @@
+{
+  "advisory": [],
+  "artifact_fingerprint": "sha256:aabbbed0b2179858768e696e673c74a3ecb6484974088485054b1c8d41d97365",
+  "checks": [
+    {
+      "exit_code": 0,
+      "name": "relatorio_mic_valido",
+      "output": "microphone map: matched None candidates: 5",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "staging_sem_notas_ou_token",
+      "output": "",
+      "status": "pass"
+    },
+    {
+      "exit_code": 0,
+      "name": "diff_sem_erro_de_whitespace",
+      "output": "",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "human_signoff": "pending",
+  "last_artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/report.json",
+  "last_review": {
+    "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_mic_02/report.json",
+    "coverage": 1.0,
+    "criteria": {
+      "clareza_simplicidade": 8,
+      "correcao_funcional": 10,
+      "testes": 10
+    },
+    "decision": "approved",
+    "feedback": [],
+    "hard_failures": []
+  },
+  "status": "approved"
+}

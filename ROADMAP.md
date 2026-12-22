@@ -12,6 +12,60 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-026 — Exibir eventos pendentes no painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-21
+- **Concluída em:** 2026-12-22
+- **Motivo:** Era necessário consultar separadamente quais gravações ainda não chegaram à etapa de notas.
+- **Implementação:** `GET /api/jobs` passou a incluir `pending_events`, reutilizando a regra de `scripts.pendentes`. A seção **Pendentes** mostra contagem, eventos e estado vazio, fica fora dos filtros de jobs e exclui eventos em jobs ativos; falhas e interrupções sem notas continuam pendentes. O início do processamento permanece no chat.
+- **Validação:** 214 testes Python passaram e 1 foi ignorado; 75 testes Node passaram. Houve 1 aviso preexistente de depreciação do Starlette. Conferência visual desktop (1440×900) e mobile (390×844) sem achados.
+
+### R-025 — Seletor único de período no painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-13
+- **Concluída em:** 2026-12-13
+- **Motivo:** Os filtros De/Até ocupavam a barra permanentemente e não ofereciam atalhos para períodos recentes.
+- **Implementação:** Os limites de data foram reunidos num popover **Período**, com aplicação de Últimos X dias/semanas/meses e intervalo personalizado no mesmo painel. A escolha permanece local e o seletor de status continua independente.
+- **Validação:** 18 testes do filtro passaram; 209 testes Python passaram e 1 foi ignorado; 73 testes Node passaram. O navegador aplicou os últimos 7 dias e um intervalo personalizado com resultados esperados, restaurou o foco no seletor, e não apresentou overflow em mobile. Desktop e mobile foram conferidos. Houve somente o aviso preexistente de depreciação do `BlockingPortal`.
+
+### R-024 — Evitar assets obsoletos no painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-13
+- **Concluída em:** 2026-12-13
+- **Motivo:** O navegador podia misturar o HTML novo com CSS/JavaScript antigos em URLs sem versão: o JS antigo falhava ao procurar o controle de data removido, deixando “Conectando…”, e o CSS antigo desformatava as caixas do seletor.
+- **Implementação:** URLs do CSS e dos dois scripts do painel receberam um identificador de versão no HTML, forçando o navegador a buscar os assets compatíveis com a marcação atual.
+- **Validação:** O teste de contrato do HTML verifica as URLs versionadas; a API local respondeu normalmente. Com cache limpo, o navegador exibiu **Online**, carregou os jobs e mostrou as caixas de seleção com 16 px, alinhadas no menu compacto.
+
+### R-023 — Filtros múltiplos e intervalo de datas no painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-13
+- **Concluída em:** 2026-12-13
+- **Motivo:** O painel permitia filtrar somente um status e um único dia, dificultando localizar eventos em períodos e estados combinados.
+- **Implementação:** Adicionados campos inclusivos De/Até e seletor compacto acessível por teclado com caixas de seleção. Status marcados combinam com OR; status e intervalo combinam com AND; limites abertos são aceitos e intervalo invertido não retorna eventos. Filtros permanecem locais à sessão.
+- **Validação:** 12 testes do filtro e 67 testes Node no total passaram; 209 testes Python passaram e 1 foi ignorado. Ocorreu 1 aviso de depreciação preexistente do `BlockingPortal`. A tela também foi conferida nos recortes desktop (1440×900) e mobile (390×844).
+
+### R-022 — Reconciliar manifestos de eventos removidos
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-13
+- **Concluída em:** 2026-12-13
+- **Motivo:** Jobs concluídos continuavam no painel depois que suas pastas de evento eram removidas, com status histórico `completed`.
+- **Implementação:** Ao listar jobs, eventos terminais cuja pasta não existe passam a `deleted` no manifesto. Jobs com todos os eventos removidos também passam a `deleted`; em lotes parciais, eventos existentes continuam visíveis. O painel omite eventos deletados.
+- **Validação:** Testes cobrem persistência, jobs ativos, retenção somente do áudio, lotes parciais, manifestos malformados e resposta do painel; 209 testes Python passaram, 1 foi ignorado e houve 1 aviso de depreciação preexistente; 62 testes Node passaram. A reconciliação marcou 30 manifestos removidos, incluindo `274d92aa9f604d8898aac143caa3c742`; o servidor reiniciado respondeu `{"status":"ok"}` e a API já não retorna `teste_reinaldo`.
+
+### R-021 — Retenção de áudio em 8 dias
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-12
+- **Concluída em:** 2026-12-12
+- **Motivo:** O limite documentado de 30 dias divergia da configuração; foi solicitado reduzir a retenção e limpar os áudios que ultrapassarem 8 dias.
+- **Implementação:** `limpeza.dias_retencao_audio` ajustado de 5 para 8 dias; skill, README e mapa sincronizados. A limpeza removeu somente áudios de eventos processados, mantendo transcrições e notas.
+- **Validação:** 201 testes Python passaram, 1 foi ignorado, com 1 aviso de depreciação preexistente; 62 testes Node passaram. Limpeza removeu 81 arquivos de áudio em 27 eventos; `99_material` passou de 18G para 2,0G, e os arquivos principais de transcrição/notas dos eventos sem áudio foram conferidos.
+
 ### R-020 — Timeout de 20 minutos por chamada de notas
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
@@ -240,6 +294,11 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-13 | R-025 | ✅ Concluída (seletor único de período com períodos relativos e intervalo personalizado) |
+| 2026-12-13 | R-024 | ✅ Concluída (URLs versionadas evitam CSS/JS antigos e corrigem o estado preso em “Conectando…”) |
+| 2026-12-13 | R-023 | ✅ Concluída (filtros múltiplos de status e intervalo inclusivo de datas no painel) |
+| 2026-12-13 | R-022 | ✅ Concluída (manifestos de eventos removidos passam a `deleted` e deixam de aparecer no painel) |
+| 2026-12-12 | R-021 | ✅ Concluída (retenção configurada em 8 dias; 81 arquivos de áudio removidos, transcrições e notas preservadas) |
 | 2026-12-11 | R-018 | ✅ Concluída (filtros por data/status e ocultação de eventos processados sem áudio) |
 | 2026-12-10 | R-015 | ✅ Concluída (captura real no Chrome confirmou PCM não-zero em `tab` e `mic`, com saída física desacoplada) |
 | 2026-12-10 | R-014 | ✅ Concluída (governança documental obrigatória e roadmap como histórico permanente) |

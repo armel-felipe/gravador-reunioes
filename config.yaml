@@ -28,7 +28,7 @@ mapeamento_mic:
 # Selecione um único perfil em `active`.
 # Perfis disponíveis: llama-cpp | games-llama-cpp | ollama-local | ollama-cloud | llm-studio | openrouter | games.
 llm:
-  active: "ollama-cloud"
+  active: "llm-studio"
 
   providers:
     llama-cpp:
@@ -62,7 +62,7 @@ llm:
       # O ID precisa ser o mesmo retornado por <base_url>/models.
       type: "openai"
       base_url: "http://100.87.71.48:1234/v1"
-      model: "qwen3.6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex"
+      model: "qwen/qwen4-35b-a3b"
       connect_timeout_seconds: 30
       read_timeout_seconds: 1200
 
@@ -83,4 +83,4 @@ caminhos:
   material_dir: "99_material"   # raiz do material; cada gravação vira 99_material/<evento>/
 
 limpeza:
-  dias_retencao_audio: 5
+  dias_retencao_audio: 8

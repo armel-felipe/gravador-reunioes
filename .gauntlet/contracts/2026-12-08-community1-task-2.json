@@ -1,0 +1,50 @@
+{
+  "name": "community1-python312-task-2",
+  "goal": "Fixar dependências compatíveis com Community-1/pyannote.audio 4.x, selecionar o modelo e limiar conservador na configuração e preparar o ambiente isolado Python 3.12.",
+  "artifact": "scripts/requirements.txt",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "As dependências fixadas são compatíveis entre si em Python 3.12/macOS e config.yaml seleciona Community-1 com falantes automáticos e limiar de fusão 0.85.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "A instalação do ambiente staging termina sem conflitos; pip check e imports das dependências exigidas passam.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "Pins e configuração ficam explícitos, mínimos e fáceis de manter.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "pacotes_instalados_e_sem_conflitos",
+      "run": ".venv-py312-staging/bin/python -m pip check && .venv-py312-staging/bin/python -c 'import torch, torchaudio, pyannote.audio, huggingface_hub; print(torch.__version__, torchaudio.__version__, pyannote.audio.__version__, huggingface_hub.__version__)'",
+      "timeout_s": 300
+    },
+    {
+      "name": "configuracao_modelo_e_limite_conservador",
+      "run": ".venv-py312-staging/bin/python -c 'import yaml; c=yaml.safe_load(open(\"config.yaml\")); d=c[\"diarizacao\"]; assert d[\"model\"] == \"pyannote/speaker-diarization-community-1\"; assert d[\"min_speakers\"] is None and d[\"max_speakers\"] is None; assert d[\"limiar_fusao\"] == 0.85'",
+      "timeout_s": 30
+    },
+    {
+      "name": "testes_unitarios_diarizacao",
+      "run": "python3.12 -m pytest scripts/test_diarizar.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-task-2-2026-12-08"
+}

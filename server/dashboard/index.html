@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Painel de processamento</title>
-    <link rel="stylesheet" href="/painel/dashboard.css">
+    <link rel="stylesheet" href="/painel/dashboard.css?v=20261221-1">
   </head>
   <body>
     <main class="shell">
@@ -23,33 +23,74 @@
         <span id="last-updated">Ainda não atualizado</span>
       </section>
       <section class="filters" aria-label="Filtros dos processamentos">
-        <label for="date-filter">
-          Data
-          <input id="date-filter" type="date">
-        </label>
-        <label for="status-filter">
-          Status
-          <select id="status-filter">
-            <option value="">Todos os status</option>
-            <option value="queued">Na fila</option>
-            <option value="transcrever">Transcrevendo áudio</option>
-            <option value="diarizar">Diarizando</option>
-            <option value="tratar_falantes">Tratando falantes</option>
-            <option value="awaiting_speaker_review">Aguardando revisão de falantes</option>
-            <option value="notas">Criando nota</option>
-            <option value="completed">Concluído</option>
-            <option value="completed_with_errors">Concluído parcialmente</option>
-            <option value="failed">Falhou</option>
-            <option value="interrupted">Interrompido</option>
-          </select>
-        </label>
+        <details id="period-filter" class="period-filter">
+          <summary id="period-summary">Período: todo o período</summary>
+          <div class="period-panel">
+            <section class="period-relative" aria-labelledby="period-relative-title">
+              <h2 id="period-relative-title">Período relativo</h2>
+              <div class="period-relative-controls">
+                <label for="period-amount">Últimos</label>
+                <input id="period-amount" type="number" min="1" max="9999" step="1" value="7">
+                <label class="visually-hidden" for="period-unit">Unidade</label>
+                <select id="period-unit">
+                  <option value="days">dias</option>
+                  <option value="weeks">semanas</option>
+                  <option value="months">meses</option>
+                </select>
+                <button id="apply-relative-period" type="button">Aplicar</button>
+              </div>
+            </section>
+            <section class="period-custom" aria-labelledby="period-custom-title">
+              <h2 id="period-custom-title">Intervalo personalizado</h2>
+              <div class="period-custom-controls">
+                <label for="period-from">
+                  De
+                  <input id="period-from" type="date">
+                </label>
+                <label for="period-to">
+                  Até
+                  <input id="period-to" type="date">
+                </label>
+              </div>
+              <div class="period-actions">
+                <button id="apply-custom-period" type="button">Aplicar intervalo</button>
+                <button id="clear-period" class="button-secondary" type="button">Todo o período</button>
+              </div>
+              <p id="period-error" class="period-error" role="alert" hidden></p>
+            </section>
+          </div>
+        </details>
+        <details id="status-filter" class="status-filter">
+          <summary id="status-filter-summary">Status: todos</summary>
+          <div class="status-options" role="group" aria-label="Filtrar por status">
+            <label><input type="checkbox" value="queued"> Na fila</label>
+            <label><input type="checkbox" value="transcrever"> Transcrevendo áudio</label>
+            <label><input type="checkbox" value="diarizar"> Diarizando</label>
+            <label><input type="checkbox" value="tratar_falantes"> Tratando falantes</label>
+            <label><input type="checkbox" value="awaiting_speaker_review"> Aguardando revisão de falantes</label>
+            <label><input type="checkbox" value="notas"> Criando nota</label>
+            <label><input type="checkbox" value="completed"> Concluído</label>
+            <label><input type="checkbox" value="completed_with_errors"> Concluído parcialmente</label>
+            <label><input type="checkbox" value="failed"> Falhou</label>
+            <label><input type="checkbox" value="interrupted"> Interrompido</label>
+          </div>
+        </details>
       </section>
       <section id="warnings" class="warnings" hidden></section>
+      <section class="pending-section" aria-labelledby="pending-heading">
+        <div class="pending-heading">
+          <h2 id="pending-heading">Pendentes</h2>
+          <span id="pending-count" class="pending-count">—</span>
+        </div>
+        <ul id="pending-events" class="pending-events">
+          <li class="empty">Carregando pendências…</li>
+        </ul>
+      </section>
       <section id="jobs" class="jobs" aria-live="polite">
         <div class="empty">Carregando jobs…</div>
       </section>
     </main>
-    <script src="/painel/dashboard_filters.js"></script>
-    <script src="/painel/dashboard.js"></script>
+    <script src="/painel/dashboard_filters.js?v=20261221-1"></script>
+    <script src="/painel/dashboard.js?v=20261221-1"></script>
   </body>
 </html>

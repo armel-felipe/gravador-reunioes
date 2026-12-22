@@ -1,0 +1,12 @@
+[
+  {
+    "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1/report.json",
+    "cycle": 1,
+    "event": "cycle-start"
+  },
+  {
+    "cycle": 1,
+    "event": "deterministic-checks",
+    "results": []
+  }
+]

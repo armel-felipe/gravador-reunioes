@@ -1,0 +1,25 @@
+{
+  "checks": [
+    {
+      "exit_code": 1,
+      "name": "pytest-projeto",
+      "output": "============================= test session starts ==============================\nplatform darwin -- Python 3.9.6, pytest-8.4.2, pluggy-1.6.0 -- /Users/mac/llm server/projetos/ia_work/Transcrição do audio/.venv/bin/python\ncachedir: .pytest_cache\nrootdir: /Users/mac/llm server/projetos/ia_work/Transcrição do audio\nplugins: anyio-4.12.1\ncollecting ... collected 118 items\n\nscripts/test_alinhar.py::test_alinhar_falas_basico PASSED                [  0%]\nscripts/test_alinhar.py::test_alinhar_falas_sem_sobreposicao PASSED      [  1%]\nscripts/test_alinhar.py::test_rotulo_exibicao_usa_nome_apenas_quando_mapa_confirma PASSED [  2%]\nscripts/test_common.py::test_audio_paths_inclui_relatorio_fusao PASSED   [  3%]\nscripts/test_fundir.py::test_fusao_completa_nao_encadeia_pares_limitrofes PASSED [  4%]\nscripts/test_fundir.py::test_funde_duplicatas_com_evidencia_forte_e_audita PASSED [  5%]\nscripts/test_fundir.py::test_embeddings_invalidos_ficam_separados_e_auditados PASSED [  5%]\nscripts/test_fundir.py::test_relatorio_fusao_guarda_contagens_limites_e_preservados PASSED [  6%]\nscripts/test_fundir.py::test_fragmento_sem_confianca_suficiente_permanece_separado PASSED [  7%]\nscripts/test_fundir.py::test_fragmento_com_embedding_invalido_permanece_separado[embedding0] PASSED [  8%]\nscripts/test_fundir.py::test_fragmento_com_embedding_invalido_permanece_separado[embedding1] PASSED [  9%]\nscripts/test_fundir.py::test_seis_rotulos_sem_evidencia_nao_colapsam PASSED [ 10%]\nscripts/test_fundir.py::test_fusao_basica_mantem_speakers_distintos PASSED [ 11%]\nscripts/test_fundir.py::test_speaker_sem_embedding_nao_quebra_re_rotular PASSED [ 11%]\nscripts/test_fundir.py::test_extrair_embeddings_por_speaker_normaliza_e_ignora_segmentos_curtos PASSED [ 12%]\nscripts/test_fundir.py::test_absorver_fragmentos_junta_no_speaker_mais_similar PASSED [ 13%]\nscripts/test_fundir.py::test_absorver_fragmentos_nao_mexe_em_speaker_longo PASSED [ 14%]\nscripts/test_fundir.py::test_absorver_fragmentos_mantem_fragmento",
+      "status": "fail"
+    },
+    {
+      "exit_code": 0,
+      "name": "node-extension",
+      "output": "TAP version 13\n# Subtest: consulta o estado do servidor pelo host Native Messaging\nok 1 - consulta o estado do servidor pelo host Native Messaging\n  ---\n  duration_ms: 2.24925\n  type: 'test'\n  ...\n# Subtest: solicita a inicialização do servidor pelo host Native Messaging\nok 2 - solicita a inicialização do servidor pelo host Native Messaging\n  ---\n  duration_ms: 0.429125\n  type: 'test'\n  ...\n# Subtest: para a gravação antes de pedir o desligamento do servidor\nok 3 - para a gravação antes de pedir o desligamento do servidor\n  ---\n  duration_ms: 1.139583\n  type: 'test'\n  ...\n# Subtest: inicia uma nova gravação com startTime novo antes de mostrar o toaster\nok 4 - inicia uma nova gravação com startTime novo antes de mostrar o toaster\n  ---\n  duration_ms: 4.521042\n  type: 'test'\n  ...\n# Subtest: esconde o toaster imediatamente enquanto a parada do offscreen finaliza\nok 5 - esconde o toaster imediatamente enquanto a parada do offscreen finaliza\n  ---\n  duration_ms: 22.8855\n  type: 'test'\n  ...\n# Subtest: mapeia resposta online para o estado Online\nok 6 - mapeia resposta online para o estado Online\n  ---\n  duration_ms: 1.456125\n  type: 'test'\n  ...\n# Subtest: mapeia resposta offline para o estado Offline\nok 7 - mapeia resposta offline para o estado Offline\n  ---\n  duration_ms: 0.0885\n  type: 'test'\n  ...\n# Subtest: aguarda até o health responder online\nok 8 - aguarda até o health responder online\n  ---\n  duration_ms: 0.110708\n  type: 'test'\n  ...\n# Subtest: falha com timeout quando o servidor não fica online\nok 9 - falha com timeout quando o servidor não fica online\n  ---\n  duration_ms: 0.232458\n  type: 'test'\n  ...\n# Subtest: aguarda a confirmação ended antes de concluir a parada\nok 10 - aguarda a confirmação ended antes de concluir a parada\n  ---\n  duration_ms: 0.972583\n  type: 'test'\n  ...\n# Subtest: usa uma mensagem interna distinta para parar o offscreen\nok 11 - usa uma mensagem interna distinta para parar o offscreen\n  ---\n  duration_ms: 0.546041\n  type: 'test'\n  ...\n",
+      "status": "pass"
+    }
+  ],
+  "cycle_count": 1,
+  "failed_criteria": [],
+  "failure_reasons": [
+    "check failed: pytest-projeto"
+  ],
+  "feedback": [],
+  "last_artifact": "scripts/fundir.py",
+  "last_review": {},
+  "status": "blocked"
+}

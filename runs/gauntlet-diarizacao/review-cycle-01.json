@@ -1,0 +1,31 @@
+{
+  "decision": "feedback",
+  "coverage": 1,
+  "criteria": {
+    "fusao_com_evidencia": 10,
+    "sem_fusao_em_cadeia": 6,
+    "fragmentos_com_confianca": 8,
+    "auditoria_das_decisoes": 5
+  },
+  "hard_failures": [
+    "A absorção de fragmentos pode formar fusões transitivas sem verificar a similaridade entre todos os membros do cluster resultante."
+  ],
+  "feedback": [
+    {
+      "criterion": "sem_fusao_em_cadeia",
+      "kind": "required_fix",
+      "fix": "Em absorver_fragmentos, antes de absorver um fragmento em um destino que já representa um cluster, exija similaridade >= limiar_fragmento entre o fragmento e cada membro desse cluster. Também impeça que absorções sucessivas de fragmentos criem clusters sem evidência par a par. Adicione um teste com três fragmentos em que A-B e B-C passam do limiar, mas A-C não; A e C devem permanecer separados."
+    },
+    {
+      "criterion": "fragmentos_com_confianca",
+      "kind": "required_fix",
+      "fix": "A validação atual compara o embedding do fragmento apenas ao embedding do rótulo representante do destino. Verifique o limiar absoluto contra todos os rótulos do cluster de destino antes de absorver, e teste um caso em que a similaridade com o representante passa, mas com outro membro fica abaixo do limiar."
+    },
+    {
+      "criterion": "auditoria_das_decisoes",
+      "kind": "required_fix",
+      "fix": "Registre também os fragmentos mantidos por baixa confiança ou sem embedding. Inclua esses rótulos no relatório verificável fusao_json e teste que aparecem em mantidos_por_baixa_confianca ou em um campo equivalente, sem serem contabilizados como absorções."
+    }
+  ],
+  "artifact": "scripts/fundir.py"
+}

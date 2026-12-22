@@ -1,0 +1,45 @@
+{
+  "name": "community1-python312-task-2-torchcodec-fix",
+  "goal": "Corrigir a incompatibilidade entre TorchCodec e FFmpeg 8 no macOS e provar decodificação de áudio funcional no backend usado pelo pyannote.",
+  "artifact": "scripts/requirements.txt",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "Os pins de Torch, torchaudio e TorchCodec são compatíveis entre si e com FFmpeg 8/macOS; pyannote consegue decodificar um WAV real via seu backend integrado.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "O teste de regressão de decodificação passa no ambiente isolado, pip check passa e o import do backend não emite aviso de TorchCodec indisponível.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "A correção usa pins explícitos e não introduz workaround de caminhos dinâmicos ou fallback opaco.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "decodificacao_torchcodec_pyannote",
+      "run": ".venv-py312-staging/bin/python -m pytest scripts/test_audio_backend.py -q",
+      "timeout_s": 300
+    },
+    {
+      "name": "dependencias_sem_conflitos",
+      "run": ".venv-py312-staging/bin/python -m pip check",
+      "timeout_s": 300
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-task-2-torchcodec-fix-2026-12-08"
+}

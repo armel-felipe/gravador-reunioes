@@ -1,4 +1,4 @@
-"""Local read-only dashboard for durable processing jobs."""
+"""Local dashboard for durable processing jobs and persisted statuses."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
 from scripts.job_status import list_recent_job_statuses, load_confined_job
+from scripts.pendentes import eventos_pendentes
 from scripts.processamento import (
     _material_root,
     stage_output_path,
@@ -23,6 +24,7 @@ ARTIFACT_STAGES = {
     "notas": "notas",
 }
 ACTIVE_JOB_STATUSES = {"queued", "running", "awaiting_speaker_review"}
+MAX_DASHBOARD_JOBS = 20
 DASHBOARD_DIR = Path(__file__).with_name("dashboard")
 
 
@@ -112,6 +114,12 @@ def _enrich_jobs(project_root: Path, jobs: list[dict], warnings: list[str]) -> l
             if not isinstance(event, str):
                 warnings.append(f"evento inválido no job {job.get('job_id', '?')}")
                 continue
+            event_state = (job.get("events_state") or {}).get(event, {})
+            if job.get("status") == "deleted" or (
+                isinstance(event_state, dict)
+                and event_state.get("status") == "deleted"
+            ):
+                continue
             if not _hide_archived_event(project_root, job, event):
                 visible_events.append(event)
         if not visible_events:
@@ -149,9 +157,40 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
 
     @router.get("/api/jobs")
     async def jobs():
-        result = await run_in_threadpool(list_recent_job_statuses, project_root)
+        result = await run_in_threadpool(
+            list_recent_job_statuses, project_root, limit=None
+        )
+        active_events = set()
+        for job in result["jobs"]:
+            events = job.get("events", [])
+            if not isinstance(events, list):
+                continue
+            states = job.get("events_state")
+            for event in events:
+                if not isinstance(event, str):
+                    continue
+                event_state = (
+                    states.get(event, {}) if isinstance(states, dict) else {}
+                )
+                if job.get("status") in ACTIVE_JOB_STATUSES or (
+                    isinstance(event_state, dict)
+                    and event_state.get("status") in ACTIVE_JOB_STATUSES
+                ):
+                    active_events.add(event)
+
+        try:
+            pending_events = await run_in_threadpool(
+                eventos_pendentes, str(_material_root(project_root))
+            )
+        except FileNotFoundError:
+            pending_events = []
+        result["pending_events"] = [
+            event for event in pending_events if event not in active_events
+        ]
         result["jobs"] = _enrich_jobs(
-            project_root, result["jobs"], result["warnings"]
+            project_root,
+            result["jobs"][:MAX_DASHBOARD_JOBS],
+            result["warnings"],
         )
         return result
 

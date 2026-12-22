@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import limpar
 from limpar import limpar_audios_antigos
 
 
@@ -100,3 +101,28 @@ def test_limpar_desvincula_preview_simbolico_sem_apagar_destino_externo():
 
         assert clip.read_bytes() == b"private audio"
         assert not (temporary / "revisao_falantes").exists()
+
+
+def test_main_aplica_retencao_configurada_de_oito_dias(monkeypatch):
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = limpar.load_config()
+        monkeypatch.setattr(
+            limpar,
+            "load_config",
+            lambda: {
+                **cfg,
+                "caminhos": {**cfg["caminhos"], "material_dir": tmp},
+            },
+        )
+
+        abaixo_do_limite = _criar_evento(Path(tmp), "2026_12_04_10_00_recente", 7.9)
+        acima_do_limite = _criar_evento(Path(tmp), "2026_12_04_10_00_antigo", 8.1)
+        for evento in (abaixo_do_limite, acima_do_limite):
+            notas = evento / "notas"
+            notas.mkdir()
+            (notas / f"{evento.name}.md").write_text("notas")
+
+        limpar.main()
+
+        assert (abaixo_do_limite / "audio").exists()
+        assert not (acima_do_limite / "audio").exists()

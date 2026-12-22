@@ -1,0 +1,45 @@
+{
+  "name": "community1-checkpoint-staging-retry",
+  "goal": "Repetir a inferência local Community-1 no áudio do Checkpoint Raltton após a liberação de acesso, em um novo staging isolado.",
+  "artifact": "runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1_retry_01/report.json",
+  "criteria": [
+    {
+      "name": "correcao_funcional",
+      "description": "A inferência Community-1 termina no áudio-alvo e grava apenas em staging, sem notas e sem substituir materiais existentes.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "testes",
+      "description": "O JSON de diarização tem segmentos válidos e o hash do WAV original permanece idêntico antes e depois.",
+      "gate": 10,
+      "blocking": true
+    },
+    {
+      "name": "clareza_simplicidade",
+      "description": "O relatório registra modelo, hash da entrada, contagens e caminho de staging sem credenciais.",
+      "gate": 8,
+      "blocking": false
+    }
+  ],
+  "max_cycles": 5,
+  "checks": [
+    {
+      "name": "relatorio_e_segmentos_validos",
+      "run": ".venv-py312-staging/bin/python - <<'PY'\nimport json, math\nfrom pathlib import Path\nbase=Path('runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1_retry_01')\nr=json.loads((base/'report.json').read_text())\ns=json.loads((base/'diarizacao.json').read_text())\nassert r['model']=='pyannote/speaker-diarization-community-1'\nassert r['segments']==len(s) and len(s)>0\nassert r['output_dir']==str(base)\nassert r['source_sha256'] and len(r['source_sha256'])==64\nfor x in s:\n    assert isinstance(x['start'], (int,float)) and math.isfinite(x['start'])\n    assert isinstance(x['end'], (int,float)) and math.isfinite(x['end'])\n    assert x['start'] < x['end'] and isinstance(x['speaker'],str) and x['speaker'].startswith('SPEAKER_')\nprint('valid segments:', len(s), 'speakers:', len({x['speaker'] for x in s}))\nPY",
+      "timeout_s": 60
+    },
+    {
+      "name": "staging_sem_notas_ou_token",
+      "run": "test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1_retry_01/notas.md && test ! -e runs/staging/2026_12_04_13_15_Checkpoint_Raltton_community1_retry_01/HUGGINGFACE_TOKEN",
+      "timeout_s": 15
+    },
+    {
+      "name": "diff_sem_erro_de_whitespace",
+      "run": "git diff --check",
+      "timeout_s": 30
+    }
+  ],
+  "persistence_dir": "runs/gauntlet",
+  "run_id": "community1-checkpoint-retry-01-2026-12-08"
+}

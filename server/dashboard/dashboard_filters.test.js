@@ -5,6 +5,7 @@ const {
   eventFilterStatus,
   filterJobs,
   parseEventDate,
+  relativeDateRange,
 } = require("./dashboard_filters.js");
 
 const TRANSCRIBING_EVENT = "2026_12_04_19_06_english_classes";
@@ -47,6 +48,67 @@ test("recusa evento sem prefixo ou com data/hora inválida", () => {
   assert.equal(parseEventDate("2026_12_04_25_06_invalid"), "");
 });
 
+test("calcula sete dias inclusivos até a data local de referência", () => {
+  assert.deepEqual(relativeDateRange(7, "days", "2026-12-13"), {
+    dateFrom: "2026-12-07",
+    dateTo: "2026-12-13",
+  });
+  assert.deepEqual(relativeDateRange(1, "days", "2026-12-13"), {
+    dateFrom: "2026-12-13",
+    dateTo: "2026-12-13",
+  });
+});
+
+test("calcula semanas como blocos inclusivos de sete dias", () => {
+  assert.deepEqual(relativeDateRange(1, "weeks", "2026-12-13"), {
+    dateFrom: "2026-12-07",
+    dateTo: "2026-12-13",
+  });
+  assert.deepEqual(relativeDateRange(2, "weeks", "2026-12-13"), {
+    dateFrom: "2026-11-30",
+    dateTo: "2026-12-13",
+  });
+});
+
+test("subtrai mês de calendário e limita ao último dia do mês de destino", () => {
+  assert.deepEqual(relativeDateRange(1, "months", "2026-03-31"), {
+    dateFrom: "2026-02-28",
+    dateTo: "2026-03-31",
+  });
+  assert.deepEqual(relativeDateRange(1, "months", "2024-03-31"), {
+    dateFrom: "2024-02-29",
+    dateTo: "2024-03-31",
+  });
+});
+
+test("calcula dias em anos entre 0001 e 0099 sem deslocar o século", () => {
+  assert.deepEqual(relativeDateRange(2, "days", "0099-01-01"), {
+    dateFrom: "0098-12-31",
+    dateTo: "0099-01-01",
+  });
+});
+
+test("rejeita quantidade, unidade ou data de referência inválida", () => {
+  for (const [amount, unit, today] of [
+    [0, "days", "2026-12-13"],
+    [1.5, "weeks", "2026-12-13"],
+    [2, "years", "2026-12-13"],
+    [1, "days", "2026-02-30"],
+  ]) {
+    assert.equal(relativeDateRange(amount, unit, today), null);
+  }
+});
+
+test("aplica período relativo pelo mesmo filtro inclusivo de eventos", () => {
+  const range = relativeDateRange(1, "days", "2026-12-05");
+  const result = filterJobs([jobFixture()], {
+    ...range,
+    statuses: [],
+  });
+
+  assert.deepEqual(result[0].events, [NOTES_EVENT]);
+});
+
 test("traduz etapas do pipeline para os filtros do painel", () => {
   const job = jobFixture();
   const states = [
@@ -81,26 +143,63 @@ test("separa revisão de falantes aguardando confirmação", () => {
   );
 });
 
-test("filtra por data e mantém somente os eventos do dia", () => {
+test("filtra por intervalo inclusivo e mantém somente os eventos do período", () => {
   const result = filterJobs([jobFixture()], {
-    date: "2026-12-05",
-    status: "",
+    dateFrom: "2026-12-04",
+    dateTo: "2026-12-05",
+    statuses: [],
   });
 
   assert.equal(result.length, 1);
-  assert.deepEqual(result[0].events, [NOTES_EVENT]);
-  assert.deepEqual(Object.keys(result[0].events_state), [NOTES_EVENT]);
-  assert.deepEqual(Object.keys(result[0].artifacts_by_event), [NOTES_EVENT]);
+  assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT, NOTES_EVENT]);
+  assert.deepEqual(Object.keys(result[0].events_state), [
+    TRANSCRIBING_EVENT,
+    NOTES_EVENT,
+  ]);
+  assert.deepEqual(Object.keys(result[0].artifacts_by_event), [
+    TRANSCRIBING_EVENT,
+    NOTES_EVENT,
+  ]);
 });
 
-test("filtra por etapa sem duplicar o job", () => {
+test("aceita limite inferior aberto e exclui datas inválidas", () => {
+  const invalidEvent = "2026_13_05_19_06_invalid";
+  const job = jobFixture({ events: [invalidEvent, TRANSCRIBING_EVENT, NOTES_EVENT] });
+
+  const result = filterJobs([job], { dateFrom: "2026-12-05", dateTo: "", statuses: [] });
+
+  assert.deepEqual(result[0].events, [NOTES_EVENT]);
+});
+
+test("aceita limite superior aberto", () => {
   const result = filterJobs([jobFixture()], {
-    date: "",
-    status: "tratar_falantes",
+    dateFrom: "",
+    dateTo: "2026-12-04",
+    statuses: [],
+  });
+
+  assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT]);
+});
+
+test("intervalo invertido não retorna eventos", () => {
+  const result = filterJobs([jobFixture()], {
+    dateFrom: "2026-12-06",
+    dateTo: "2026-12-04",
+    statuses: [],
+  });
+
+  assert.deepEqual(result, []);
+});
+
+test("filtra por vários status combinados com OR sem duplicar o job", () => {
+  const result = filterJobs([jobFixture()], {
+    dateFrom: "",
+    dateTo: "",
+    statuses: ["tratar_falantes", "notas"],
   });
 
   assert.equal(result.length, 1);
-  assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT]);
+  assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT, NOTES_EVENT]);
 });
 
 test("filtra status agregado de concluído parcialmente", () => {
@@ -114,9 +213,45 @@ test("filtra status agregado de concluído parcialmente", () => {
         },
       }),
     ],
-    { date: "", status: "completed_with_errors" },
+    { dateFrom: "", dateTo: "", statuses: ["completed_with_errors"] },
   );
 
   assert.equal(result.length, 1);
   assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT, NOTES_EVENT]);
+});
+
+test("combina status agregado e status de etapa com OR", () => {
+  const result = filterJobs(
+    [
+      jobFixture({
+        status: "completed_with_errors",
+        events_state: {
+          [TRANSCRIBING_EVENT]: { status: "completed" },
+          [NOTES_EVENT]: { status: "failed", current_stage: "notas" },
+        },
+      }),
+    ],
+    {
+      dateFrom: "",
+      dateTo: "",
+      statuses: ["notas", "completed_with_errors"],
+    },
+  );
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].events, [TRANSCRIBING_EVENT, NOTES_EVENT]);
+});
+
+test("combina data e múltiplos status com AND e restringe dados por evento", () => {
+  const job = jobFixture();
+  const result = filterJobs([job], {
+    dateFrom: "2026-12-05",
+    dateTo: "2026-12-05",
+    statuses: ["tratar_falantes", "notas"],
+  });
+
+  assert.deepEqual(result[0].events, [NOTES_EVENT]);
+  assert.deepEqual(Object.keys(result[0].events_state), [NOTES_EVENT]);
+  assert.deepEqual(Object.keys(result[0].participants_by_event), [NOTES_EVENT]);
+  assert.deepEqual(Object.keys(result[0].artifacts_by_event), [NOTES_EVENT]);
 });
