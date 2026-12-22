@@ -4,14 +4,22 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Painel de processamento</title>
-    <link rel="stylesheet" href="/painel/dashboard.css?v=20261221-1">
+    <link rel="stylesheet" href="/painel/dashboard.css?v=20261222-2">
   </head>
   <body>
     <main class="shell">
       <header class="hero">
-        <div>
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7h5v10H4zM10 4h5v13h-5zM16 9h4v8h-4z"/>
+            </svg>
+          </span>
+          <div>
+            <span class="eyebrow">Gravador de reuniões</span>
           <h1>Processamentos</h1>
-          <p class="subtitle">Acompanhe transcrições e notas sem consultar o chat.</p>
+            <p class="subtitle">Acompanhe etapas, pendências e arquivos em um só quadro.</p>
+          </div>
         </div>
         <div class="toolbar">
           <span id="connection-status" class="connection pending">Conectando…</span>
@@ -77,20 +85,45 @@
         </details>
       </section>
       <section id="warnings" class="warnings" hidden></section>
-      <section class="pending-section" aria-labelledby="pending-heading">
-        <div class="pending-heading">
-          <h2 id="pending-heading">Pendentes</h2>
-          <span id="pending-count" class="pending-count">—</span>
-        </div>
-        <ul id="pending-events" class="pending-events">
-          <li class="empty">Carregando pendências…</li>
-        </ul>
-      </section>
-      <section id="jobs" class="jobs" aria-live="polite">
-        <div class="empty">Carregando jobs…</div>
+      <section id="board" class="board" aria-label="Quadro de processamentos">
+        <section class="lane lane-waiting" aria-labelledby="lane-waiting-title">
+          <header class="lane-head">
+            <h2 id="lane-waiting-title" class="lane-title">Aguardando</h2>
+            <span id="lane-waiting-count" class="lane-count">—</span>
+          </header>
+          <ul id="lane-waiting-items" class="lane-items"><li class="empty">Carregando…</li></ul>
+        </section>
+        <section class="lane lane-active" aria-labelledby="lane-active-title">
+          <header class="lane-head">
+            <h2 id="lane-active-title" class="lane-title">Em andamento</h2>
+            <span id="lane-active-count" class="lane-count">—</span>
+          </header>
+          <ul id="lane-active-items" class="lane-items"><li class="empty">Carregando…</li></ul>
+        </section>
+        <section class="lane lane-review" aria-labelledby="lane-review-title">
+          <header class="lane-head">
+            <h2 id="lane-review-title" class="lane-title">Revisão</h2>
+            <span id="lane-review-count" class="lane-count">—</span>
+          </header>
+          <ul id="lane-review-items" class="lane-items"><li class="empty">Carregando…</li></ul>
+        </section>
+        <section class="lane lane-done" aria-labelledby="lane-done-title">
+          <header class="lane-head">
+            <h2 id="lane-done-title" class="lane-title">Concluído</h2>
+            <span id="lane-done-count" class="lane-count">—</span>
+          </header>
+          <ul id="lane-done-items" class="lane-items"><li class="empty">Carregando…</li></ul>
+        </section>
+        <section class="lane lane-attention" aria-labelledby="lane-attention-title">
+          <header class="lane-head">
+            <h2 id="lane-attention-title" class="lane-title">Com atenção</h2>
+            <span id="lane-attention-count" class="lane-count">—</span>
+          </header>
+          <ul id="lane-attention-items" class="lane-items"><li class="empty">Carregando…</li></ul>
+        </section>
       </section>
     </main>
-    <script src="/painel/dashboard_filters.js?v=20261221-1"></script>
-    <script src="/painel/dashboard.js?v=20261221-1"></script>
+    <script src="/painel/dashboard_filters.js?v=20261222-2"></script>
+    <script src="/painel/dashboard.js?v=20261222-2"></script>
   </body>
 </html>

@@ -1,5 +1,6 @@
 const POLL_INTERVAL_MS = 3000;
 const stateLabels = {
+  pending: "Pendente",
   queued: "Na fila",
   running: "Processando",
   transcrever: "Transcrevendo áudio",
@@ -14,13 +15,19 @@ const stateLabels = {
 };
 
 const dashboardFilters = window.dashboardFilters;
-const jobsElement = document.querySelector("#jobs");
+const laneElements = Object.fromEntries(
+  ["waiting", "active", "review", "done", "attention"].map((lane) => [
+    lane,
+    {
+      count: document.querySelector(`#lane-${lane}-count`),
+      items: document.querySelector(`#lane-${lane}-items`),
+    },
+  ]),
+);
 const warningsElement = document.querySelector("#warnings");
 const connectionElement = document.querySelector("#connection-status");
 const updatedElement = document.querySelector("#last-updated");
 const refreshElement = document.querySelector("#refresh");
-const pendingCountElement = document.querySelector("#pending-count");
-const pendingEventsElement = document.querySelector("#pending-events");
 const periodFilterElement = document.querySelector("#period-filter");
 const periodSummaryElement = document.querySelector("#period-summary");
 const periodAmountElement = document.querySelector("#period-amount");
@@ -31,10 +38,11 @@ const periodErrorElement = document.querySelector("#period-error");
 const statusFilterElement = document.querySelector("#status-filter");
 const statusSummaryElement = document.querySelector("#status-filter-summary");
 
-let hasRenderedJobs = false;
+let hasRenderedBoard = false;
 let requestSequence = 0;
 let activeController = null;
 let lastJobs = [];
+let lastPendingEvents = [];
 let dateFrom = "";
 let dateTo = "";
 
@@ -62,21 +70,48 @@ function renderWarnings(warnings) {
   warningsElement.append(list);
 }
 
-function renderPendingEvents(events) {
-  const pendingEvents = Array.isArray(events)
-    ? events.filter((event) => typeof event === "string")
-    : [];
-  pendingCountElement.textContent = String(pendingEvents.length);
-  pendingEventsElement.replaceChildren();
-  if (pendingEvents.length === 0) {
-    pendingEventsElement.append(
-      element("li", "empty", "Nenhum evento pendente."),
-    );
-    return;
+function eventPresentation(eventName) {
+  if (typeof eventName !== "string") {
+    return { title: "Evento sem nome", dateTime: "" };
   }
-  pendingEvents.forEach((event) => {
-    pendingEventsElement.append(element("li", "pending-event", event));
-  });
+  const match =
+    /^(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(.+)$/.exec(eventName);
+  if (!match) return { title: eventName, dateTime: "" };
+
+  const [, year, month, day, hour, minute, name] = match;
+  const isoDateTime = `${year}-${month}-${day}T${hour}:${minute}:00Z`;
+  const parsed = new Date(isoDateTime);
+  if (
+    !Number.isFinite(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 16) !== isoDateTime.slice(0, 16)
+  ) {
+    return { title: eventName, dateTime: "" };
+  }
+  return {
+    title: name.replaceAll("_", " "),
+    dateTime: `${day}/${month} · ${hour}:${minute}`,
+  };
+}
+
+function formatUpdateTime(value) {
+  const raw = text(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(raw);
+  if (!match) return raw;
+  const [, , month, day, hour, minute] = match;
+  return `${day}/${month} · ${hour}:${minute}`;
+}
+
+function laneForStatus(status) {
+  if (status === "queued") return "waiting";
+  if (
+    ["running", "transcrever", "diarizar", "tratar_falantes", "notas"]
+      .includes(status)
+  ) {
+    return "active";
+  }
+  if (status === "awaiting_speaker_review") return "review";
+  if (status === "completed") return "done";
+  return "attention";
 }
 
 function renderArtifacts(container, artifacts) {
@@ -99,73 +134,102 @@ function renderArtifacts(container, artifacts) {
   if (links.childElementCount) container.append(links);
 }
 
-function renderEvent(job, eventName) {
-  const eventState = (job.events_state || {})[eventName] || {};
-  const event = element("article", "event");
-  event.append(element("h3", "event-title", eventName));
-  const detail = [
-    eventState.updated_at ? `Atualizado: ${eventState.updated_at}` : "",
-    eventState.completed_stages && eventState.completed_stages.length
-      ? `Etapas: ${eventState.completed_stages.join(", ")}`
-      : "",
-  ].filter(Boolean).join(" · ");
-  if (detail) event.append(element("div", "detail", detail));
-  if (eventState.current_stage) {
-    const status = dashboardFilters.eventFilterStatus(job, eventName);
-    const label = stateLabels[status] || status;
-    event.append(
-      element(
-        "div",
-        "stage",
-        `Etapa atual: ${label} (${eventState.current_stage})`,
-      ),
-    );
-  }
-  if (eventState.error) event.append(element("div", "error", eventState.error));
-  renderArtifacts(event, (job.artifacts_by_event || {})[eventName]);
-  return event;
-}
-
-function renderJobs(jobs) {
-  jobsElement.replaceChildren();
-  if (!jobs || jobs.length === 0) {
-    jobsElement.append(element("div", "empty", "Nenhum job encontrado."));
-    hasRenderedJobs = true;
-    return;
-  }
-
-  jobs.forEach((job) => {
-    const card = element("article", "job");
-    const head = element("div", "job-head");
-    const heading = element("div");
-    const eventName = (job.events || []).join(" · ") || "Job sem evento";
-    heading.append(element("h2", "event-name", eventName));
-    heading.append(element("div", "job-id", job.job_id || "ID desconhecido"));
-    const status = displayJobStatus(job);
-    const badge = element(
+function renderEventCard(job, eventName, status) {
+  const eventState = (job?.events_state || {})[eventName] || {};
+  const artifacts = (job?.artifacts_by_event || {})[eventName];
+  const presentation = eventPresentation(eventName);
+  const card = element("li", "event-card");
+  const head = element("div", "event-card-head");
+  head.append(element("h3", "event-title", presentation.title));
+  head.append(
+    element(
       "span",
       `state ${status}`,
-      stateLabels[status] || status,
-    );
-    head.append(heading, badge);
-    card.append(head);
-    if (job.error) card.append(element("div", "error", job.error));
-    const events = element("div", "events");
-    (job.events || []).forEach((eventName) => events.append(renderEvent(job, eventName)));
-    card.append(events);
-    jobsElement.append(card);
-  });
-  hasRenderedJobs = true;
-}
-
-function displayJobStatus(job) {
-  if (job.status !== "running") return job.status || "unknown";
-  const statuses = new Set(
-    (job.events || []).map((eventName) =>
-      dashboardFilters.eventFilterStatus(job, eventName),
+      stateLabels[status] || "Status desconhecido",
     ),
   );
-  return statuses.size === 1 ? [...statuses][0] : job.status;
+  card.append(head);
+
+  if (presentation.dateTime) {
+    card.append(element("div", "detail event-date", presentation.dateTime));
+  }
+  if (status === "pending") {
+    card.append(element("div", "stage", "Sem processamento ativo"));
+  }
+  const error = eventState.error || job?.error;
+  if (error) card.append(element("div", "error", error));
+
+  const metadata = [];
+  if (job?.job_id) metadata.push(["ID do job", job.job_id]);
+  if (eventState.updated_at) {
+    metadata.push(["Atualizado", formatUpdateTime(eventState.updated_at)]);
+  }
+  if (Array.isArray(eventState.completed_stages)) {
+    const stages = eventState.completed_stages
+      .filter((stage) => typeof stage === "string")
+      .map((stage) => stateLabels[stage] || stage.replaceAll("_", " "));
+    if (stages.length) metadata.push(["Etapas concluídas", stages.join(", ")]);
+  }
+  if (metadata.length) {
+    const details = element("details", "card-details");
+    details.append(element("summary", "details-toggle", "Detalhes do job"));
+    const list = element("dl", "detail-list");
+    metadata.forEach(([label, value]) => {
+      list.append(
+        element("dt", "detail-label", label),
+        element("dd", "detail-value", value),
+      );
+    });
+    details.append(list);
+    card.append(details);
+  }
+  renderArtifacts(card, artifacts);
+  return card;
+}
+
+function renderBoard(jobs, pendingEvents) {
+  const cardsByLane = {
+    waiting: [],
+    active: [],
+    review: [],
+    done: [],
+    attention: [],
+  };
+  const safeJobs = Array.isArray(jobs) ? jobs : [];
+  const visibleJobEvents = new Set(
+    safeJobs.flatMap((job) =>
+      (Array.isArray(job.events) ? job.events : [])
+        .filter((eventName) => typeof eventName === "string"),
+    ),
+  );
+  const safePendingEvents = Array.isArray(pendingEvents)
+    ? pendingEvents.filter((event) => typeof event === "string")
+    : [];
+  safePendingEvents.forEach((eventName) => {
+    if (visibleJobEvents.has(eventName)) return;
+    cardsByLane.waiting.push(renderEventCard(null, eventName, "pending"));
+  });
+
+  safeJobs.forEach((job) => {
+    const events = Array.isArray(job.events) ? job.events : [];
+    events.forEach((eventName) => {
+      if (typeof eventName !== "string") return;
+      const status = dashboardFilters.eventFilterStatus(job, eventName);
+      const lane = laneForStatus(status);
+      cardsByLane[lane].push(renderEventCard(job, eventName, status));
+    });
+  });
+
+  Object.entries(cardsByLane).forEach(([lane, cards]) => {
+    const { count, items } = laneElements[lane];
+    count.textContent = String(cards.length);
+    items.replaceChildren(
+      ...(cards.length
+        ? cards
+        : [element("li", "empty", "Nenhum evento nesta etapa.")]),
+    );
+  });
+  hasRenderedBoard = true;
 }
 
 function dateLabel(value) {
@@ -233,19 +297,20 @@ function applyCustomPeriod() {
   applyPeriodRange(range, customPeriodLabel(range.dateFrom, range.dateTo));
 }
 
-function renderFilteredJobs() {
+function renderFilteredBoard() {
   const statuses = [
     ...statusFilterElement.querySelectorAll('input[type="checkbox"]:checked'),
   ].map((checkbox) => checkbox.value);
   statusSummaryElement.textContent = statuses.length
     ? `Status: ${statuses.length} selecionado${statuses.length === 1 ? "" : "s"}`
     : "Status: todos";
-  renderJobs(
+  renderBoard(
     dashboardFilters.filterJobs(lastJobs, {
       dateFrom,
       dateTo,
       statuses,
     }),
+    lastPendingEvents,
   );
 }
 
@@ -269,18 +334,19 @@ async function refresh() {
     const payload = await response.json();
     if (requestId !== requestSequence) return;
     renderWarnings(payload.warnings || []);
-    renderPendingEvents(payload.pending_events || []);
-    lastJobs = payload.jobs || [];
-    renderFilteredJobs();
+    lastPendingEvents = Array.isArray(payload.pending_events)
+      ? payload.pending_events
+      : [];
+    lastJobs = Array.isArray(payload.jobs) ? payload.jobs : [];
+    renderFilteredBoard();
     updatedElement.textContent = `Última atualização: ${new Date().toLocaleTimeString()}`;
     setConnection("ok", "Online");
   } catch (error) {
     if (error.name === "AbortError" || requestId !== requestSequence) return;
     setConnection("error", "API indisponível");
-    if (!hasRenderedJobs) {
-      jobsElement.replaceChildren(
-        element("div", "empty", "Não foi possível carregar os jobs. Tentando novamente…"),
-      );
+    if (!hasRenderedBoard) {
+      updatedElement.textContent =
+        "Não foi possível carregar os eventos. Tentando novamente…";
     }
   } finally {
     if (activeController === controller) activeController = null;
@@ -303,6 +369,6 @@ periodFromElement.addEventListener("input", () => {
 periodToElement.addEventListener("input", () => {
   periodErrorElement.hidden = true;
 });
-statusFilterElement.addEventListener("change", renderFilteredJobs);
+statusFilterElement.addEventListener("change", renderFilteredBoard);
 refresh();
 window.setInterval(refresh, POLL_INTERVAL_MS);

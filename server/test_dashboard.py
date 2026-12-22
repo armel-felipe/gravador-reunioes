@@ -348,14 +348,13 @@ def test_painel_retorna_html_com_contrato_basico(tmp_path):
 
     assert response.status_code == 200
     assert "text/html" in response.headers["content-type"]
-    assert 'id="jobs"' in response.text
     assert 'id="connection-status"' in response.text
     assert 'id="period-filter"' in response.text
     assert 'id="period-amount"' in response.text
     assert 'id="period-unit"' in response.text
-    assert 'id="pending-count"' in response.text
-    assert 'id="pending-events"' in response.text
-    assert '<span id="pending-count" class="pending-count">—</span>' in response.text
+    for lane in ("waiting", "active", "review", "done", "attention"):
+        assert f'id="lane-{lane}-count"' in response.text
+        assert f'id="lane-{lane}-items"' in response.text
     assert 'id="period-from"' in response.text
     assert 'id="period-to"' in response.text
     assert 'id="apply-relative-period"' in response.text
@@ -395,6 +394,8 @@ def test_painel_assets_e_script_de_atualizacao(tmp_path):
     assert ".period-panel" in css.text
     assert ".period-relative-controls" in css.text
     assert ".period-custom-controls" in css.text
+    assert ".card-details {" in css.text
+    assert ".details-toggle {" in css.text
     assert "@media (max-width: 650px)" in css.text
     assert ".period-panel { width: 100%; }" in css.text
 

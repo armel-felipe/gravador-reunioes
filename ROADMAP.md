@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-027 — Organizar o painel de processamento em Kanban
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-22
+- **Concluída em:** 2026-12-22
+- **Motivo:** A listagem separada de jobs e pendências dificultava acompanhar o fluxo e comparar eventos por etapa; os metadados extensos também competiam com o estado principal dos cartões.
+- **Implementação:** `/painel` passou a exibir cinco colunas responsivas — **Aguardando**, **Em andamento**, **Revisão**, **Concluído** e **Com atenção** — sem ações para iniciar, retomar ou mover jobs. Os filtros e o polling existentes foram preservados; pendências sem job continuam fora dos filtros e aparecem uma única vez quando seu job visível já representa o evento. ID, atualização e etapas concluídas foram recolhidos em detalhes nativos acessíveis, com estilo alinhado ao tema; as URLs dos assets foram versionadas. README, mapa e testes foram atualizados.
+- **Validação:** 214 testes Python passaram, 1 foi ignorado e houve 1 aviso preexistente de depreciação do Starlette; 81 testes Node passaram. Conferência visual em 1440×900 (cinco colunas) e 390×844 (colunas empilhadas); medição `impeccable measure align` sem achados (0 em 97 elementos, 59 pares relacionados).
+
 ### R-026 — Exibir eventos pendentes no painel
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
