@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-029 — Exibir o nome literal da pasta nos detalhes do painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-22
+- **Concluída em:** 2026-12-22
+- **Motivo:** O nome formatado no cartão não serve para copiar o identificador exato da pasta em comandos, especialmente para um evento pendente sem job.
+- **Implementação:** Adicionar **Pasta do evento** aos detalhes de todo cartão, usando o nome literal recebido, inclusive quando os metadados de job não existem.
+- **Validação:** 214 testes Python passaram, 1 foi ignorado e houve 1 aviso preexistente de depreciação do Starlette; 86 testes Node passaram. No Orca, a pendência sem job mostrou `2026_12_14_19_07_aula_de_ingles` e o evento com job mostrou `2026_12_04_13_15_Checkpoint_Raltton`; ID, atualização, etapas e links do job continuaram presentes.
+
 ### R-028 — Manter um cartão atual por evento no Kanban
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída

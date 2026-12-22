@@ -144,6 +144,45 @@ test("coloca pendências e eventos queued em Aguardando com rótulos distintos",
   assert.match(waiting, /entrevista onboarding/);
 });
 
+test("exibe nome literal da pasta nos detalhes com e sem job", async () => {
+  const jobEvent = "2026_10_20_21_06_consultoria_RALF";
+  const pendingEvent = "2026_10_21_09_15_consultoria_RALF";
+  const nodes = await runDashboard({
+    jobs: [
+      jobWith(
+        [jobEvent],
+        { [jobEvent]: { status: "completed" } },
+        "completed",
+      ),
+    ],
+    pending_events: [pendingEvent],
+    warnings: [],
+  });
+  const jobCard = nodes.get("lane-done-items").children[0];
+  const pendingCard = nodes.get("lane-waiting-items").children[0];
+  const jobDetails = descendants(jobCard).find(
+    (node) => node.tagName === "details",
+  );
+  const pendingDetails = descendants(pendingCard).find(
+    (node) => node.tagName === "details",
+  );
+  const hasFolderDetails = (details, eventName) =>
+    Boolean(
+      details &&
+        textOf(details).includes("Pasta do evento") &&
+        textOf(details).includes(eventName),
+    );
+
+  assert.deepEqual(
+    [
+      hasFolderDetails(jobDetails, jobEvent),
+      hasFolderDetails(pendingDetails, pendingEvent),
+    ],
+    [true, true],
+  );
+  assert.match(textOf(jobDetails), /job-kanban-1/);
+});
+
 test("agrupa eventos de todas as etapas em suas colunas Kanban", async () => {
   const events = {
     queued: "2026_12_21_08_00_queued",

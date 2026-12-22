@@ -160,7 +160,7 @@ function renderEventCard(job, eventName, status) {
   const error = eventState.error || job?.error;
   if (error) card.append(element("div", "error", error));
 
-  const metadata = [];
+  const metadata = [["Pasta do evento", eventName]];
   if (job?.job_id) metadata.push(["ID do job", job.job_id]);
   if (eventState.updated_at) {
     metadata.push(["Atualizado", formatUpdateTime(eventState.updated_at)]);
