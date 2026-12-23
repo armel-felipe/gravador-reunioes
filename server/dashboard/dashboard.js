@@ -184,10 +184,39 @@ function renderEventCard(job, eventName, status) {
     details.append(element("summary", "details-toggle", "Detalhes do job"));
     const list = element("dl", "detail-list");
     metadata.forEach(([label, value]) => {
-      list.append(
-        element("dt", "detail-label", label),
-        element("dd", "detail-value", value),
-      );
+      const detailValue = element("dd", "detail-value", value);
+      if (label === "Pasta do evento") {
+        detailValue.className = "detail-value event-folder-value";
+        detailValue.replaceChildren();
+        detailValue.append(element("span", "event-folder-name", value));
+
+        const copyButton = element("button", "copy-folder-button");
+        copyButton.type = "button";
+        copyButton.setAttribute(
+          "aria-label",
+          "Copiar nome da pasta do evento",
+        );
+        copyButton.title = "Copiar nome da pasta do evento";
+        const copyStatus = element("span", "copy-folder-status");
+        copyStatus.setAttribute("role", "status");
+        copyStatus.setAttribute("aria-live", "polite");
+        copyStatus.setAttribute("aria-atomic", "true");
+        copyButton.addEventListener("click", async () => {
+          try {
+            if (typeof navigator?.clipboard?.writeText !== "function") {
+              throw new Error("clipboard indisponível");
+            }
+            await navigator.clipboard.writeText(eventName);
+            copyStatus.className = "copy-folder-status copied";
+            copyStatus.textContent = "Nome da pasta copiado.";
+          } catch {
+            copyStatus.className = "copy-folder-status error";
+            copyStatus.textContent = "Não foi possível copiar o nome da pasta.";
+          }
+        });
+        detailValue.append(copyButton, copyStatus);
+      }
+      list.append(element("dt", "detail-label", label), detailValue);
     });
     details.append(list);
     card.append(details);

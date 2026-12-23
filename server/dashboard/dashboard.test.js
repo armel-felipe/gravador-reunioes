@@ -31,6 +31,11 @@ function createElement(tagName = "div") {
         callback.call(this, { type, target: this });
       }
     },
+    async dispatchAsync(type) {
+      for (const callback of listeners.get(type) || []) {
+        await callback.call(this, { type, target: this });
+      }
+    },
     append(...nodes) {
       this.children.push(...nodes);
       this.childElementCount = this.children.length;
@@ -57,7 +62,7 @@ const laneIds = [
   "attention",
 ];
 
-async function runDashboard(payload, selectedStatuses = []) {
+async function runDashboard(payload, selectedStatuses = [], { clipboard } = {}) {
   const nodes = new Map();
   let intervalCallback;
   laneIds.forEach((lane) => {
@@ -94,6 +99,7 @@ async function runDashboard(payload, selectedStatuses = []) {
     Date,
     document,
     fetch,
+    navigator: { clipboard },
     window,
   });
   await new Promise((resolve) => setImmediate(resolve));
@@ -181,6 +187,149 @@ test("exibe nome literal da pasta nos detalhes com e sem job", async () => {
     [true, true],
   );
   assert.match(textOf(jobDetails), /job-kanban-1/);
+});
+
+test("oferece botão acessível para copiar em eventos com e sem job", async () => {
+  const jobEvent = "2026_12_23_09_00_reuniao_com_job";
+  const pendingEvent = "2026_12_23_10_00_reuniao_pendente";
+  const nodes = await runDashboard({
+    jobs: [
+      jobWith(
+        [jobEvent],
+        { [jobEvent]: { status: "completed" } },
+        "completed",
+      ),
+    ],
+    pending_events: [pendingEvent],
+    warnings: [],
+  });
+  const copyButton = (card) =>
+    descendants(card).find((node) => node.tagName === "button");
+
+  for (const card of [
+    nodes.get("lane-done-items").children[0],
+    nodes.get("lane-waiting-items").children[0],
+  ]) {
+    const button = copyButton(card);
+    assert.ok(button);
+    assert.equal(button.type, "button");
+    assert.equal(
+      button.attributes["aria-label"],
+      "Copiar nome da pasta do evento",
+    );
+  }
+});
+
+test("copia o nome literal da pasta e anuncia sucesso", async () => {
+  const eventName = "2026_12_23_09_00_reuniao_<img src=x onerror=alert(1)>";
+  const copiedValues = [];
+  const nodes = await runDashboard(
+    {
+      jobs: [
+        jobWith(
+          [eventName],
+          { [eventName]: { status: "completed" } },
+          "completed",
+        ),
+      ],
+      pending_events: [],
+      warnings: [],
+    },
+    [],
+    {
+      clipboard: {
+        async writeText(value) {
+          copiedValues.push(value);
+        },
+      },
+    },
+  );
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find((node) => node.tagName === "button");
+
+  await button.dispatchAsync("click");
+
+  assert.deepEqual(copiedValues, [eventName]);
+  assert.equal(
+    descendants(card).find((node) => node.attributes.role === "status")
+      .textContent,
+    "Nome da pasta copiado.",
+  );
+});
+
+test("informa falha quando a API de clipboard está indisponível", async () => {
+  const event = "2026_12_23_09_00_clipboard_indisponivel";
+  const nodes = await runDashboard({
+    jobs: [jobWith([event], { [event]: { status: "completed" } }, "completed")],
+    pending_events: [],
+    warnings: [],
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find((node) => node.tagName === "button");
+
+  await button.dispatchAsync("click");
+
+  assert.equal(
+    descendants(card).find((node) => node.attributes.role === "status")
+      .textContent,
+    "Não foi possível copiar o nome da pasta.",
+  );
+});
+
+test("informa falha quando o navegador rejeita a cópia", async () => {
+  const event = "2026_12_23_09_00_clipboard_recusado";
+  const nodes = await runDashboard(
+    {
+      jobs: [jobWith([event], { [event]: { status: "completed" } }, "completed")],
+      pending_events: [],
+      warnings: [],
+    },
+    [],
+    {
+      clipboard: {
+        async writeText() {
+          throw new Error("clipboard permission denied");
+        },
+      },
+    },
+  );
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find((node) => node.tagName === "button");
+
+  await button.dispatchAsync("click");
+
+  assert.equal(
+    descendants(card).find((node) => node.attributes.role === "status")
+      .textContent,
+    "Não foi possível copiar o nome da pasta.",
+  );
+});
+
+test("botão continua copiando depois de uma atualização do painel", async () => {
+  const event = "2026_12_23_09_00_copia_apos_poll";
+  const copiedValues = [];
+  const nodes = await runDashboard(
+    {
+      jobs: [jobWith([event], { [event]: { status: "completed" } }, "completed")],
+      pending_events: [],
+      warnings: [],
+    },
+    [],
+    {
+      clipboard: {
+        async writeText(value) {
+          copiedValues.push(value);
+        },
+      },
+    },
+  );
+
+  await nodes.refresh();
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find((node) => node.tagName === "button");
+  await button.dispatchAsync("click");
+
+  assert.deepEqual(copiedValues, [event]);
 });
 
 test("agrupa eventos de todas as etapas em suas colunas Kanban", async () => {

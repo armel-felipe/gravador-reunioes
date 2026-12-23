@@ -12,6 +12,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-031 — Copiar nome literal da pasta no painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-23
+- **Concluída em:** 2026-12-23
+- **Motivo:** Facilitar a cópia exata do identificador da pasta para colar em comandos e outros lugares, sem seleção manual.
+- **Implementação:** Adicionado ao lado do nome literal, em **Detalhes do job**, um botão quadrado com ícone de copiar. Ele copia a pasta exata e comunica sucesso ou falha de forma acessível, inclusive em eventos pendentes sem job. README e mapa atualizados.
+- **Validação:** 91 testes Node passaram. No baseline Python, 211 passaram, 1 foi ignorado e 3 falharam antes desta alteração: `scripts/test_limpar.py::test_main_aplica_retencao_configurada_de_oito_dias`, `scripts/test_notas.py::test_config_define_llama_cpp_profile` e `scripts/test_notas.py::test_config_llm_studio_read_timeout_is_20_minutes`; as falhas foram mantidas fora do escopo e `config.yaml` já estava modificado antes do trabalho.
+
 ### R-029 — Exibir o nome literal da pasta nos detalhes do painel
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
@@ -321,6 +330,7 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-23 | R-031 | ✅ Concluída (botão copia o nome literal da pasta do evento; baseline Python mantém 3 falhas preexistentes registradas) |
 | 2026-12-13 | R-025 | ✅ Concluída (seletor único de período com períodos relativos e intervalo personalizado) |
 | 2026-12-13 | R-024 | ✅ Concluída (URLs versionadas evitam CSS/JS antigos e corrigem o estado preso em “Conectando…”) |
 | 2026-12-13 | R-023 | ✅ Concluída (filtros múltiplos de status e intervalo inclusivo de datas no painel) |
