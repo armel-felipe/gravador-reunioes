@@ -47,6 +47,7 @@ projeto/
 │   ├── 05_limpar.py        ← apaga áudios conforme a retenção configurada
 │   ├── 06_pendentes.py     ← lista eventos com áudio mas sem notas (pendentes)
 │   ├── 07_processar.py     ← inicia, consulta e retoma jobs locais sob demanda
+│   ├── event_deletion.py   ← exclusão segura de uma pasta de evento
 │   ├── common.py           ← config + caminhos compartilhados
 │   ├── processamento.py    ← estado, locks e execução sequencial do worker
 │   ├── alinhar.py          ← lógica de alinhamento (testável)
@@ -184,20 +185,23 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 ### 3. Acompanhar o processamento
 
 - O comando inicial retorna um `job_id`; o job local continua mesmo depois que a resposta do chat termina ou o OpenWork fecha.
-- Para consultar jobs recentes, inclusive em uma conversa nova: `.venv/bin/python scripts/07_processar.py status`. Para um job específico, acrescente `--job-id <job_id>`. Ao listar jobs, eventos terminais cuja pasta foi removida são registrados como `deleted` no manifesto; eventos ativos não são alterados.
-- Para acompanhar o estado em uma página, abra **http://127.0.0.1:8765/painel**. O painel atualiza automaticamente a cada 3 segundos e organiza eventos em cinco colunas: **Aguardando**, **Em andamento**, **Revisão**, **Concluído** e **Com atenção**. Cada pasta de evento aparece uma única vez, usando o estado do job mais recentemente atualizado para aquele evento; os filtros são aplicados depois dessa escolha, sem trazer de volta tentativas históricas. Em cada cartão, confira o nome e a data/hora do evento, o estado ou etapa atual, erros e links para transcrição/notas concluídas. **Detalhes do job** inclui o nome literal da pasta e um botão quadrado de copiar ao lado; ele copia o identificador exato para a área de transferência, inclusive em eventos pendentes sem job. ID do job, horário de atualização e etapas concluídas aparecem quando existem. O disclosure permanece aberto durante as atualizações automáticas até ser fechado pela pessoa. `completed_with_errors` aparece como **Concluído parcialmente** na coluna **Com atenção**. O painel é somente para consulta; iniciar ou retomar o processamento continua sendo feito no chat ou pela CLI.
+- Para consultar jobs recentes, inclusive em uma conversa nova: `.venv/bin/python scripts/07_processar.py status`. A lista corrente omite eventos marcados como `deleted`; para auditoria, `status --job-id <job_id>` mantém o histórico completo do manifesto. Se uma pasta terminal for removida por outro meio, a listagem reconcilia o manifesto; eventos ativos não são alterados.
+- Para acompanhar o estado em uma página, abra **http://127.0.0.1:8765/painel**. O painel atualiza automaticamente a cada 3 segundos e organiza eventos em cinco colunas: **Aguardando**, **Em andamento**, **Revisão**, **Concluído** e **Com atenção**. Cada pasta de evento aparece uma única vez, usando o estado do job mais recentemente atualizado para aquele evento; os filtros são aplicados depois dessa escolha, sem trazer de volta tentativas históricas. Em cada cartão, confira o nome e a data/hora do evento, o estado ou etapa atual, erros e os artefatos disponíveis. **Abrir transcrição** e **Abrir notas** abrem os arquivos no aplicativo padrão do macOS. **Detalhes do job** inclui o nome literal da pasta e um botão quadrado de copiar ao lado; ele copia o identificador exato para a área de transferência, inclusive em eventos pendentes sem job. ID do job, horário de atualização e etapas concluídas aparecem quando existem. O disclosure permanece aberto durante as atualizações automáticas até ser fechado pela pessoa. `completed_with_errors` aparece como **Concluído parcialmente** na coluna **Com atenção**.
+- Ao lado de **Atualizar**, informe a idade em dias e clique **Remover áudios elegíveis** para fazer uma verificação manual. O campo inicia com `limpeza.dias_retencao_audio` do `config.yaml`; uma alteração vale apenas para aquela execução. Depois da confirmação, o painel remove somente `audio/` quando o WAV mais recente passou do limite, a transcrição diarizada e as notas finais são válidas e não há job, worker ou gravação ativa. A limpeza coordena seus locks com a exclusão e revalida o evento antes de gravar o estado, evitando ressuscitar uma pasta excluída. Transcrições, notas e arquivos fora de `audio/` são preservados. O evento continua na coluna correspondente ao status original, com **Áudio removido · notas preservadas**.
+- A lixeira no canto inferior direito de cada cartão apaga permanentemente a pasta completa do evento após digitar exatamente `EXCLUIR`. A ação fica desabilitada quando o evento **ou o job** está na fila, em execução ou aguardando revisão de falantes; no servidor, também é recusada durante uma gravação WebSocket ativa. O endpoint só aceita eventos atuais do painel (jobs projetados ou pendências com áudio), nunca diretórios de controle ou pastas arbitrárias; caminhos simbólicos também são rejeitados. Locks coordenam criação/submissão, captura, worker e retenção; são abertos por descritores sem seguir symlinks e revalidados nos limites de mutação. Na exclusão, a entrada é conferida contra o inode bloqueado, movida para um nome temporário exclusivo e removida pelo descritor do evento, evitando apagar uma pasta irmã que ocupe o nome original durante a corrida. Persistência de jobs/estado e logs usa abertura relativa a descritores quando há um guard. O histórico dos jobs e eventos irmãos é preservado, e o evento removido some das listas correntes do painel e da CLI.
+- O painel não inicia nem retoma o processamento; isso continua sendo feito no chat ou pela CLI. Eventos antigos sem áudio e sem estado de retenção persistido continuam ocultos.
 - No seletor compacto de **Período**, aplique **Últimos X dias/semanas/meses** ou escolha um intervalo personalizado inclusivo **De / Até**; qualquer extremo pode ficar em branco. Dias e semanas contam datas até hoje; meses subtraem meses de calendário, ajustando dias inexistentes ao fim do mês. O seletor de **Status** permite marcar vários estados; nenhum marcado inclui todos, e vários status são combinados com OR. Período e status são combinados com AND; intervalo invertido não retorna eventos. Os filtros são locais e não persistem entre sessões. As etapas aparecem como `Transcrevendo áudio`, `Diarizando`, `Tratando falantes`, `Aguardando revisão de falantes` e `Criando nota`.
-- Eventos antigos com notas válidas e sem áudio, removido pela retenção, não são exibidos. A listagem reconcilia manifestos: eventos em jobs não ativos cuja pasta foi removida recebem status `deleted` e deixam de aparecer; eventos ativos e eventos cuja pasta ainda existe são preservados. O painel depende do servidor local estar ligado.
+- Eventos antigos sem áudio e sem metadado de retenção não são exibidos. Quando a retenção removeu o áudio, o evento permanece na coluna correspondente ao status original com **Áudio removido · notas preservadas**; se estava concluído, continua em **Concluído**, sem trocar o status de processamento. A listagem reconcilia manifestos: eventos em jobs não ativos cuja pasta inteira foi removida recebem status `deleted` e deixam de aparecer; eventos ativos e eventos cuja pasta ainda existe são preservados. O painel depende do servidor local estar ligado.
 - **Pendências** com áudio WAV e sem notas aparecem em **Aguardando**, independentemente dos filtros de período/status. Jobs `queued` também ficam nessa coluna, com rótulo próprio; jobs ativos aparecem na coluna de sua etapa. Se uma pendência também estiver em um job falho/interrompido visível, ela aparece somente em **Com atenção**; se o filtro ocultar esse job, a pendência continua em **Aguardando**. O quadro não inicia o processamento.
-- Para retomar um job interrompido: `.venv/bin/python scripts/07_processar.py resume --job-id <job_id>`, `resume --evento <nome_base>` ou `resume --pendentes`. As saídas válidas e checkpoints existentes são reutilizados.
+- Para retomar um job interrompido: `.venv/bin/python scripts/07_processar.py resume --job-id <job_id>`, `resume --evento <nome_base>` ou `resume --pendentes`. As saídas válidas e checkpoints existentes são reutilizados; em lotes, eventos tombstoned e eventos concluídos cuja retenção removeu o áudio são pulados, preservando os irmãos que ainda precisam de processamento. Se não houver eventos executáveis, nenhum worker é submetido.
 - **Marcador de processado:** o evento só é concluído quando `notas/<evento>.md` foi gravado e validado. Um lote reporta separadamente sucessos e falhas.
 - **Para listar pendências sem iniciar o processamento:** `.venv/bin/python scripts/06_pendentes.py`.
 - **Repouso do Mac:** se o computador dormir, o job pausa e continua quando ele acordar. Esta mudança não impede o repouso, não acorda o Mac e não instala cron ou agenda recorrente.
 
 ### 4. Limpar material antigo
 
-- **Manual:** peça *"limpa o material"* no chat
-- **Automático:** a automação diária (08:00) apaga áudios além do período de retenção configurado (5 dias por padrão), mantendo transcrições e notas
+- **Manual:** use **Remover áudios elegíveis** no painel ou peça *"limpa o material"* no chat. A limpeza respeita o limite de `config.yaml` (5 dias nesta configuração) e só remove o áudio quando há transcrição diarizada e notas finais válidas e não existe job, worker ou gravação ativa nem evento aguardando revisão de falantes.
+- **Automático:** a automação diária (08:00) usa os mesmos critérios e mantém transcrições, notas e arquivos fora de `audio/`.
 
 ---
 
@@ -205,7 +209,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 
 | Horário | Automação | O que faz |
 |---|---|---|
-| **08:00** | Limpeza de material | Apaga a pasta `audio/` de eventos além do período de retenção configurado (5 dias por padrão), mantendo transcrições e notas |
+| **08:00** | Limpeza de material | Apaga `audio/` somente de eventos além de `limpeza.dias_retencao_audio` com transcrição diarizada e notas válidas, sem job ativo e fora de revisão de falantes (5 dias nesta configuração) |
 
 > **Processamento de gravações:** sob demanda no chat; a execução local é desacoplada do timeout do chat. Não há processamento agendado.
 
@@ -213,7 +217,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 1. `./start.sh` → servidor de pé
 2. Gravar reuniões/aulas durante o dia (extensão + toaster)
 3. Pedir *"processa as pendentes"* no chat (ou processar cada gravação individualmente)
-4. **08:00** — limpeza automática dos áudios antigos
+4. **08:00** — limpeza automática dos áudios elegíveis; também é possível iniciar uma verificação manual no painel
 5. As notas ficam em `99_material/<evento>/notas/`
 
 > ⚠️ **Importante:** a automação de limpeza roda apenas com o **OpenWork Desktop aberto e conectado** (o processamento é local). Se o app estiver fechado no horário, a execução é perdida — mas você pode pedir *"limpa o material"* no chat a qualquer momento.
@@ -267,7 +271,7 @@ Você também pode pedir para usar um ID de modelo diferente em uma gravação e
 | `llm.providers.openrouter` | OpenRouter: URL, modelo, chave, tokens e tentativas | `MiMo-V2.6-Flash` |
 | `llm.providers.games` | Servidor llama.cpp separado para o provider de jogos | `qwen3-6-35b-a3b-uncensored-heretic-native-mtp-preserved-apex-i-compact` |
 | `llm.providers.games-llama-cpp` | Segundo servidor llama.cpp compatível com OpenAI: URL e ID exato retornado por `/v1/models` | `qwen4-35b-a3b-q4-k-m` |
-| `limpeza.dias_retencao_audio` | Dias de retenção dos áudios; após esse prazo, a limpeza remove a pasta `audio/` de eventos processados | `8` |
+| `limpeza.dias_retencao_audio` | Dias de retenção medidos pela modificação do WAV mais recente; exige transcrição diarizada e notas válidas e preserva jobs ativos ou em revisão de falantes | `5` (configuração atual) |
 
 ---
 

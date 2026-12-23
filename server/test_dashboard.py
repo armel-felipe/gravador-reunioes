@@ -1,6 +1,10 @@
 import json
+import os
 import shutil
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -10,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts.processamento import create_job, save_job, stage_output_path
+import server.dashboard as dashboard_module
 from server.dashboard import create_dashboard_app
 from server.main import app as capture_app
 
@@ -19,7 +24,8 @@ EVENT = "2026_10_21_09_00_reuniao"
 
 def _project(tmp_path):
     (tmp_path / "config.yaml").write_text(
-        'caminhos:\n  material_dir: "99_material"\n',
+        'caminhos:\n  material_dir: "99_material"\n'
+        "limpeza:\n  dias_retencao_audio: 5\n",
         encoding="utf-8",
     )
     audio = tmp_path / "99_material" / EVENT / "audio"
@@ -51,6 +57,23 @@ def _add_audio_event(tmp_path, event):
     (audio / f"{event}.wav").write_bytes(b"fixture")
 
 
+def _final_artifacts(tmp_path, event=EVENT):
+    transcription = stage_output_path(tmp_path, event, "alinhar")
+    notes = stage_output_path(tmp_path, event, "notas")
+    transcription.parent.mkdir(parents=True, exist_ok=True)
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    transcription.write_text("# Transcrição diarizada\n", encoding="utf-8")
+    notes.write_text("# Notas\n", encoding="utf-8")
+    return transcription, notes
+
+
+def _make_audio_old(tmp_path, event=EVENT, days=10):
+    wav = tmp_path / "99_material" / event / "audio" / f"{event}.wav"
+    timestamp = time.time() - days * 86400
+    os.utime(wav, (timestamp, timestamp))
+    return wav
+
+
 def test_jobs_api_lista_evento_pendente_sem_job(tmp_path):
     _project(tmp_path)
 
@@ -58,6 +81,15 @@ def test_jobs_api_lista_evento_pendente_sem_job(tmp_path):
 
     assert response.status_code == 200
     assert response.json()["pending_events"] == [EVENT]
+
+
+def test_jobs_api_inclui_padrao_de_retencao_configurado(tmp_path):
+    _project(tmp_path)
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    assert response.json()["audio_retention_days"] == 5
 
 
 def test_jobs_api_ignora_pendente_sem_audio_ou_com_notas(tmp_path):
@@ -192,6 +224,29 @@ def test_jobs_api_oculta_evento_concluido_sem_audio_com_notas_validas(tmp_path):
     assert response.json()["jobs"] == []
 
 
+def test_jobs_api_mantem_evento_com_audio_removido_visivel(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path, "completed")
+    notes = stage_output_path(tmp_path, EVENT, "notas")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("# notas concluídas\n", encoding="utf-8")
+    (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").unlink()
+    job["events_state"][EVENT]["audio_retention"] = {
+        "status": "removed",
+        "removed_at": "2026-12-23T10:00:00+00:00",
+        "days": 5,
+    }
+    save_job(tmp_path, job)
+
+    response = _client(tmp_path).get("/api/jobs")
+
+    assert response.status_code == 200
+    visible = response.json()["jobs"][0]
+    assert visible["events"] == [EVENT]
+    assert visible["events_state"][EVENT]["status"] == "completed"
+    assert visible["events_state"][EVENT]["audio_retention"]["status"] == "removed"
+
+
 def test_jobs_api_mantem_evento_sem_audio_sem_notas(tmp_path):
     _project(tmp_path)
     _job(tmp_path, "completed")
@@ -278,6 +333,124 @@ def test_jobs_api_mantem_job_ativo_sem_audio_mesmo_com_notas(tmp_path):
     assert response.json()["jobs"][0]["events"] == [EVENT]
 
 
+def test_delete_event_api_requer_confirmacao_exata_sem_alterar_disco(tmp_path):
+    _project(tmp_path)
+    client = _client(tmp_path)
+    event_dir = tmp_path / "99_material" / EVENT
+
+    for payload in ({}, {"confirmation": "excluir"}, {"confirmation": "EXCLUIR "}):
+        response = client.post(f"/api/events/{EVENT}/delete", json=payload)
+        assert response.status_code == 422
+        assert event_dir.is_dir()
+
+
+def test_delete_event_api_remove_pasta_e_reconcilia_job_em_lote(tmp_path):
+    _project(tmp_path)
+    sibling = "2026_10_22_09_00_outra_reuniao"
+    _add_audio_event(tmp_path, sibling)
+    job = create_job(
+        tmp_path,
+        [EVENT, sibling],
+        participants_by_event={EVENT: ["Ana"], sibling: ["Bruno"]},
+    )
+    job["status"] = "completed"
+    for state in job["events_state"].values():
+        state["status"] = "completed"
+    save_job(tmp_path, job)
+
+    response = _client(tmp_path).post(
+        f"/api/events/{EVENT}/delete", json={"confirmation": "EXCLUIR"}
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"event": EVENT, "status": "deleted"}
+    assert not (tmp_path / "99_material" / EVENT).exists()
+    persisted = json.loads(
+        (
+            tmp_path
+            / "99_material/.processamento/jobs"
+            / f"{job['job_id']}.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert persisted["events_state"][EVENT]["status"] == "deleted"
+    assert persisted["events_state"][sibling]["status"] == "completed"
+    listed = _client(tmp_path).get("/api/jobs").json()["jobs"]
+    assert len(listed) == 1
+    assert listed[0]["events"] == [sibling]
+
+
+@pytest.mark.parametrize(
+    ("job_status", "event_status"),
+    [
+        ("queued", "queued"),
+        ("running", "running"),
+        ("completed", "awaiting_speaker_review"),
+    ],
+)
+def test_delete_event_api_rejeita_job_ativo_ou_em_revisao(
+    tmp_path, job_status, event_status
+):
+    _project(tmp_path)
+    job = _job(tmp_path, job_status)
+    job["events_state"][EVENT]["status"] = event_status
+    save_job(tmp_path, job)
+
+    response = _client(tmp_path).post(
+        f"/api/events/{EVENT}/delete", json={"confirmation": "EXCLUIR"}
+    )
+
+    assert response.status_code == 409
+    assert (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").is_file()
+
+
+def test_delete_event_api_retorna_404_para_evento_ausente(tmp_path):
+    _project(tmp_path)
+    missing = "2026_10_22_09_00_ausente"
+
+    response = _client(tmp_path).post(
+        f"/api/events/{missing}/delete", json={"confirmation": "EXCLUIR"}
+    )
+
+    assert response.status_code == 404
+    assert (tmp_path / "99_material" / EVENT).is_dir()
+
+
+def test_delete_event_api_rejeita_pasta_de_evento_symlink(tmp_path):
+    _project(tmp_path)
+    external = tmp_path / "outside" / EVENT
+    external.mkdir(parents=True)
+    marker = external / "nao-apagar.txt"
+    marker.write_text("fora do material", encoding="utf-8")
+    event_dir = tmp_path / "99_material" / EVENT
+    shutil.rmtree(event_dir)
+    event_dir.symlink_to(external, target_is_directory=True)
+
+    response = _client(tmp_path).post(
+        f"/api/events/{EVENT}/delete", json={"confirmation": "EXCLUIR"}
+    )
+
+    assert response.status_code == 422
+    assert marker.read_text(encoding="utf-8") == "fora do material"
+
+
+@pytest.mark.parametrize("target", [".processamento", "pasta-generica"])
+def test_delete_event_api_rejeita_pastas_que_nao_sao_eventos(
+    tmp_path, target
+):
+    _project(tmp_path)
+    target_dir = tmp_path / "99_material" / target
+    target_dir.mkdir()
+    sentinel = target_dir / "preservar.txt"
+    sentinel.write_text("preservar", encoding="utf-8")
+
+    response = _client(tmp_path).post(
+        f"/api/events/{target}/delete", json={"confirmation": "EXCLUIR"}
+    )
+
+    assert response.status_code == 422
+    assert sentinel.read_text(encoding="utf-8") == "preservar"
+
+
 def test_artifacts_sao_servidos_apenas_para_job_evento_e_tipo_conhecidos(tmp_path):
     _project(tmp_path)
     job = _job(tmp_path)
@@ -339,6 +512,134 @@ def test_artifact_route_rejeita_jobs_root_simbolico(tmp_path):
     )
 
     assert response.status_code == 404
+
+
+def test_open_artifacts_inicia_app_padrao_com_caminhos_validados(
+    tmp_path, monkeypatch
+):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription, notes = _final_artifacts(tmp_path)
+    launched = []
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda command, **kwargs: launched.append((command, kwargs)),
+    )
+    client = _client(tmp_path)
+
+    for artifact, expected_path in (
+        ("transcricao", transcription),
+        ("notas", notes),
+    ):
+        response = client.post(
+            f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/{artifact}/open"
+        )
+        assert response.status_code == 202
+
+    assert [command for command, _ in launched] == [
+        ["/usr/bin/open", str(transcription.resolve())],
+        ["/usr/bin/open", str(notes.resolve())],
+    ]
+    assert all(kwargs == {"close_fds": True} for _, kwargs in launched)
+
+
+def test_open_artifact_rejeita_job_evento_tipo_e_symlink_invalidos(
+    tmp_path, monkeypatch
+):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription, _ = _final_artifacts(tmp_path)
+    outside = tmp_path / "outside.md"
+    outside.write_text("# externo\n", encoding="utf-8")
+    transcription.unlink()
+    transcription.symlink_to(outside)
+    launched = []
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda command, **kwargs: launched.append(command),
+    )
+    client = _client(tmp_path)
+
+    responses = [
+        client.post(
+            f"/api/jobs/{'f' * 32}/events/{EVENT}/artifacts/transcricao/open"
+        ),
+        client.post(
+            f"/api/jobs/{job['job_id']}/events/outro/artifacts/transcricao/open"
+        ),
+        client.post(
+            f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/desconhecido/open"
+        ),
+        client.post(
+            f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao/open"
+        ),
+    ]
+
+    assert all(response.status_code == 404 for response in responses)
+    assert launched == []
+
+
+@pytest.mark.parametrize("days", [0, -1, True, 10000, "5"])
+def test_audio_retention_rejeita_limite_invalido_sem_apagar(tmp_path, days):
+    _project(tmp_path)
+
+    response = _client(tmp_path).post("/api/audio/retention", json={"days": days})
+
+    assert response.status_code == 422
+    assert (tmp_path / "99_material" / EVENT / "audio" / f"{EVENT}.wav").is_file()
+
+
+def test_audio_retention_remove_audio_e_retorna_relatorio(tmp_path):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription, notes = _final_artifacts(tmp_path)
+    wav = _make_audio_old(tmp_path)
+
+    response = _client(tmp_path).post("/api/audio/retention", json={"days": 5})
+
+    assert response.status_code == 200
+    assert response.json()["removed_events"] == [EVENT]
+    assert response.json()["removed_files"] == [str(wav)]
+    assert response.json()["ignored_events"] == []
+    assert not wav.exists()
+    assert transcription.is_file()
+    assert notes.is_file()
+    persisted = json.loads(
+        (tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json")
+        .read_text(encoding="utf-8")
+    )
+    assert persisted["events_state"][EVENT]["status"] == "completed"
+    assert persisted["events_state"][EVENT]["audio_retention"]["days"] == 5
+
+
+def test_audio_retention_serializa_execucoes_concorrentes(tmp_path, monkeypatch):
+    _project(tmp_path)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def slow_cleanup(material_dir, days, *, project_root):
+        entered.set()
+        assert release.wait(timeout=3)
+        return {"removed_files": [], "removed_events": [], "ignored_events": []}
+
+    monkeypatch.setattr(
+        dashboard_module, "executar_limpeza_audios", slow_cleanup, raising=False
+    )
+    client = _client(tmp_path)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(
+            client.post, "/api/audio/retention", json={"days": 5}
+        )
+        assert entered.wait(timeout=3)
+        second = client.post("/api/audio/retention", json={"days": 5})
+        release.set()
+        first_response = first.result(timeout=3)
+
+    assert first_response.status_code == 200
+    assert second.status_code == 409
 
 
 def test_painel_retorna_html_com_contrato_basico(tmp_path):

@@ -4,6 +4,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const dashboardFilters = require("./dashboard_filters.js");
+const dashboardHtml = fs.readFileSync(
+  path.join(__dirname, "index.html"),
+  "utf8",
+);
 
 const dashboardScript = fs.readFileSync(
   path.join(__dirname, "dashboard.js"),
@@ -20,6 +24,9 @@ function createElement(tagName = "div") {
     className: "",
     open: false,
     hidden: false,
+    value: "",
+    disabled: false,
+    type: "",
     attributes: {},
     addEventListener(type, callback) {
       const callbacks = listeners.get(type) || [];
@@ -27,9 +34,18 @@ function createElement(tagName = "div") {
       listeners.set(type, callbacks);
     },
     dispatch(type) {
+      const event = {
+        type,
+        target: this,
+        defaultPrevented: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+      };
       for (const callback of listeners.get(type) || []) {
-        callback.call(this, { type, target: this });
+        callback.call(this, event);
       }
+      return event;
     },
     async dispatchAsync(type) {
       for (const callback of listeners.get(type) || []) {
@@ -51,6 +67,12 @@ function createElement(tagName = "div") {
       this.attributes[name] = String(value);
     },
     focus() {},
+    showModal() {
+      this.open = true;
+    },
+    close() {
+      this.open = false;
+    },
   };
 }
 
@@ -62,7 +84,11 @@ const laneIds = [
   "attention",
 ];
 
-async function runDashboard(payload, selectedStatuses = [], { clipboard } = {}) {
+async function runDashboard(
+  payload,
+  selectedStatuses = [],
+  { clipboard, fetch: fetchOverride, confirm } = {},
+) {
   const nodes = new Map();
   let intervalCallback;
   laneIds.forEach((lane) => {
@@ -82,17 +108,21 @@ async function runDashboard(payload, selectedStatuses = [], { clipboard } = {}) 
     createElement(tagName) {
       return createElement(tagName);
     },
+    createElementNS(_namespace, tagName) {
+      return createElement(tagName);
+    },
   };
   const window = {
     dashboardFilters,
     setInterval(callback) {
       intervalCallback = callback;
     },
+    confirm: confirm || (() => true),
   };
-  const fetch = async () => ({
+  const fetch = fetchOverride || (async () => ({
     ok: true,
     json: async () => payload,
-  });
+  }));
 
   vm.runInNewContext(dashboardScript, {
     AbortController,
@@ -148,6 +178,555 @@ test("coloca pendências e eventos queued em Aguardando com rótulos distintos",
   assert.match(waiting, /Na fila/);
   assert.match(waiting, /roadmap q1/);
   assert.match(waiting, /entrevista onboarding/);
+});
+
+test("mostra lixeira em todos os cards e desabilita eventos em execução ou revisão", async () => {
+  const events = {
+    queued: "2026_12_20_09_00_na_fila",
+    running: "2026_12_20_10_00_em_execucao",
+    review: "2026_12_20_11_00_em_revisao",
+    completed: "2026_12_20_12_00_concluido",
+    failed: "2026_12_20_13_00_falhou",
+    pending: "2026_12_20_14_00_pendente",
+  };
+  const jobs = [
+    jobWith([events.queued], { [events.queued]: { status: "queued" } }, "queued"),
+    jobWith([events.running], { [events.running]: { status: "running" } }),
+    jobWith(
+      [events.review],
+      { [events.review]: { status: "awaiting_speaker_review" } },
+      "awaiting_speaker_review",
+    ),
+    jobWith(
+      [events.completed],
+      { [events.completed]: { status: "completed" } },
+      "completed",
+    ),
+    jobWith(
+      [events.failed],
+      { [events.failed]: { status: "failed" } },
+      "failed",
+    ),
+  ];
+  const nodes = await runDashboard({
+    jobs,
+    pending_events: [events.pending],
+    warnings: [],
+  });
+  const cards = laneIds.flatMap((lane) =>
+    nodes.get(`lane-${lane}-items`).children.filter(
+      (node) => node.className === "event-card",
+    ),
+  );
+  const buttons = cards.map((card) =>
+    descendants(card).find((node) => node.className === "delete-event-button"),
+  );
+
+  assert.equal(buttons.length, 6);
+  assert.ok(buttons.every(Boolean));
+  assert.equal(buttons.filter((button) => button.disabled).length, 3);
+  for (const event of [events.queued, events.running, events.review]) {
+    const button = buttons.find(
+      (candidate) => candidate.attributes["aria-label"].includes(event),
+    );
+    assert.ok(button.disabled);
+    assert.match(button.attributes["aria-label"], /não pode ser excluída/);
+  }
+  for (const event of [events.completed, events.failed, events.pending]) {
+    const button = buttons.find(
+      (candidate) => candidate.attributes["aria-label"].includes(event),
+    );
+    assert.equal(button.disabled, false);
+  }
+});
+
+test("bloqueia exclusão quando o job está ativo mesmo com evento concluído", async () => {
+  const jobs = ["queued", "running", "awaiting_speaker_review"].map(
+    (jobStatus, index) => {
+      const event = `2026_12_23_10_0${index}_lote_${jobStatus}`;
+      return jobWith(
+        [event],
+        { [event]: { status: "completed" } },
+        jobStatus,
+        {},
+        `job-${jobStatus}`,
+      );
+    },
+  );
+  const nodes = await runDashboard({
+    jobs,
+    pending_events: [],
+    warnings: [],
+  });
+  const buttons = nodes.get("lane-done-items").children.map(
+    (card) =>
+      descendants(card).find(
+        (node) => node.className === "delete-event-button",
+      ),
+  );
+
+  assert.equal(buttons.length, 3);
+  assert.ok(buttons.every((button) => button.disabled));
+  assert.ok(
+    buttons.every((button) =>
+      /não pode ser excluída/.test(button.attributes["aria-label"]),
+    ),
+  );
+});
+
+test("dialog informa a pasta e só habilita confirmação para EXCLUIR exato", async () => {
+  const event = "2026_12_23_09_00_reuniao_de_teste";
+  const nodes = await runDashboard({
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+  const dialog = nodes.get("delete-event-dialog");
+  const folderName = nodes.get("delete-event-name");
+  const input = nodes.get("delete-confirmation");
+  const confirmButton = nodes.get("confirm-delete-event");
+
+  await button.dispatchAsync("click");
+  assert.equal(dialog.open, true);
+  assert.equal(folderName.textContent, event);
+  assert.match(
+    dashboardHtml,
+    /aria-describedby="delete-event-description delete-event-name"/,
+  );
+  assert.equal(confirmButton.disabled, true);
+  input.value = "excluir";
+  input.dispatch("input");
+  assert.equal(confirmButton.disabled, true);
+  input.value = "EXCLUIR ";
+  input.dispatch("input");
+  assert.equal(confirmButton.disabled, true);
+  input.value = "EXCLUIR";
+  input.dispatch("input");
+  assert.equal(confirmButton.disabled, false);
+  assert.match(dashboardHtml, /apaga permanentemente/i);
+  assert.match(dashboardHtml, /áudio,\s*transcrições, notas e estado local/i);
+  assert.match(dashboardHtml, /id="delete-event-dialog"/);
+});
+
+test("cancelar ou fechar o dialog não envia pedido de exclusão", async () => {
+  const event = "2026_12_23_09_00_cancelar_exclusao";
+  const requests = [];
+  const payload = {
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+
+  await button.dispatchAsync("click");
+  await nodes.get("cancel-delete-event").dispatchAsync("click");
+
+  assert.equal(nodes.get("delete-event-dialog").open, false);
+  assert.deepEqual(requests.map((request) => request.method), ["GET"]);
+});
+
+test("fechar com Escape cancela sem enviar pedido de exclusão", async () => {
+  const event = "2026_12_23_09_00_escape_sem_exclusao";
+  const requests = [];
+  const payload = {
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+  await button.dispatchAsync("click");
+
+  const cancelEvent = nodes.get("delete-event-dialog").dispatch("cancel");
+
+  assert.equal(cancelEvent.defaultPrevented, true);
+  assert.equal(nodes.get("delete-event-dialog").open, false);
+  assert.deepEqual(requests.map((request) => request.method), ["GET"]);
+});
+
+test("confirma exclusão, anuncia sucesso e atualiza o quadro", async () => {
+  const event = "2026_12_23_09_00_excluir_com_sucesso";
+  const requests = [];
+  const payload = {
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, options });
+      return {
+        ok: true,
+        json: async () =>
+          options.method === "POST"
+            ? { event, status: "deleted" }
+            : payload,
+      };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+  const input = nodes.get("delete-confirmation");
+
+  await button.dispatchAsync("click");
+  input.value = "EXCLUIR";
+  input.dispatch("input");
+  await nodes.get("confirm-delete-event").dispatchAsync("click");
+
+  assert.equal(requests[1].url, `/api/events/${encodeURIComponent(event)}/delete`);
+  assert.equal(requests[1].options.method, "POST");
+  assert.deepEqual(JSON.parse(requests[1].options.body), {
+    confirmation: "EXCLUIR",
+  });
+  assert.equal(nodes.get("delete-event-dialog").open, false);
+  assert.match(nodes.get("delete-event-status").textContent, /foi excluída/i);
+  assert.equal(requests.filter((request) => !request.options.method).length, 2);
+});
+
+test("falha da API mantém diálogo e card e anuncia erro recuperável", async () => {
+  const event = "2026_12_23_09_00_excluir_com_erro";
+  const payload = {
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const requests = [];
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      return {
+        ok: options.method !== "POST",
+        json: async () => payload,
+      };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+  const input = nodes.get("delete-confirmation");
+
+  await button.dispatchAsync("click");
+  input.value = "EXCLUIR";
+  input.dispatch("input");
+  await nodes.get("confirm-delete-event").dispatchAsync("click");
+
+  assert.equal(nodes.get("delete-event-dialog").open, true);
+  assert.equal(nodes.get("lane-done-items").children[0], card);
+  assert.match(dashboardHtml, /id="delete-event-error"[\s\S]*?role="alert"/);
+  assert.equal(nodes.get("delete-event-error").hidden, false);
+  assert.match(nodes.get("delete-event-error").textContent, /não foi possível/i);
+  assert.deepEqual(requests.map((request) => request.method), ["GET", "POST"]);
+});
+
+test("cliques repetidos durante uma exclusão enviam apenas um pedido", async () => {
+  const event = "2026_12_23_09_00_excluir_sem_duplicar";
+  const payload = {
+    jobs: [
+      jobWith([event], { [event]: { status: "completed" } }, "completed"),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  let finishPost;
+  let signalPostStarted;
+  const postStarted = new Promise((resolve) => {
+    signalPostStarted = resolve;
+  });
+  let postCount = 0;
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (_url, options = {}) => {
+      if (options.method === "POST") {
+        postCount += 1;
+        signalPostStarted();
+        return new Promise((resolve) => {
+          finishPost = () => resolve({ ok: true, json: async () => ({ event }) });
+        });
+      }
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.className === "delete-event-button",
+  );
+  const input = nodes.get("delete-confirmation");
+  await button.dispatchAsync("click");
+  input.value = "EXCLUIR";
+  input.dispatch("input");
+  const confirmButton = nodes.get("confirm-delete-event");
+  const firstClick = confirmButton.dispatchAsync("click");
+  await postStarted;
+  await confirmButton.dispatchAsync("click");
+
+  assert.equal(postCount, 1);
+  assert.equal(confirmButton.disabled, true);
+  assert.equal(nodes.get("cancel-delete-event").disabled, true);
+  finishPost();
+  await firstClick;
+});
+
+test("polling enquanto o dialog está aberto não muda o evento confirmado", async () => {
+  const first = "2026_12_23_09_00_evento_alvo";
+  const second = "2026_12_24_09_00_evento_novo";
+  const payloads = [
+    {
+      jobs: [
+        jobWith([first], { [first]: { status: "completed" } }, "completed"),
+      ],
+      pending_events: [],
+      warnings: [],
+    },
+    {
+      jobs: [
+        jobWith([second], { [second]: { status: "completed" } }, "completed"),
+      ],
+      pending_events: [],
+      warnings: [],
+    },
+  ];
+  let getCount = 0;
+  const requests = [];
+  const nodes = await runDashboard(payloads[0], [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET", body: options.body });
+      if (options.method === "POST") {
+        return { ok: true, json: async () => ({ event: first, status: "deleted" }) };
+      }
+      const payload = payloads[Math.min(getCount, payloads.length - 1)];
+      getCount += 1;
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const firstCard = nodes.get("lane-done-items").children[0];
+  const button = descendants(firstCard).find(
+    (node) => node.className === "delete-event-button",
+  );
+  const input = nodes.get("delete-confirmation");
+
+  await button.dispatchAsync("click");
+  await nodes.refresh();
+  input.value = "EXCLUIR";
+  input.dispatch("input");
+  await nodes.get("confirm-delete-event").dispatchAsync("click");
+
+  assert.equal(requests[2].url, `/api/events/${encodeURIComponent(first)}/delete`);
+  assert.equal(JSON.parse(requests[2].body).confirmation, "EXCLUIR");
+});
+
+test("mantém eventos concluídos com áudio removido e exibe o estado de retenção", async () => {
+  const event = "2026_12_23_09_00_reuniao_arquivada";
+  const nodes = await runDashboard({
+    jobs: [
+      jobWith(
+        [event],
+        {
+          [event]: {
+            status: "completed",
+            audio_retention: {
+              status: "removed",
+              removed_at: "2026-12-23T10:00:00+00:00",
+              days: 5,
+            },
+          },
+        },
+        "completed",
+      ),
+    ],
+    pending_events: [],
+    warnings: [],
+  });
+
+  const done = nodes.get("lane-done-items");
+  assert.equal(nodes.get("lane-done-count").textContent, "1");
+  assert.match(textOf(done), /Áudio removido/);
+});
+
+test("links de artefatos viram botões que solicitam abertura no app padrão", async () => {
+  const event = "2026_12_23_09_00_reuniao_artefatos";
+  const artifactLinks = {
+    transcricao: `/api/jobs/job-kanban-1/events/${event}/artifacts/transcricao`,
+    notas: `/api/jobs/job-kanban-1/events/${event}/artifacts/notas`,
+  };
+  const requests = [];
+  const payload = {
+    jobs: [
+      jobWith(
+        [event],
+        { [event]: { status: "completed" } },
+        "completed",
+        { [event]: artifactLinks },
+      ),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      return {
+        ok: true,
+        json: async () =>
+          options.method === "POST" ? { status: "opening" } : payload,
+      };
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const openButtons = descendants(card).filter(
+    (node) =>
+      node.tagName === "button" &&
+      ["Abrir transcrição", "Abrir notas"].includes(node.textContent),
+  );
+
+  assert.deepEqual(
+    openButtons.map((button) => button.textContent),
+    ["Abrir transcrição", "Abrir notas"],
+  );
+  assert.ok(openButtons.every((button) => button.type === "button"));
+  await openButtons[0].dispatchAsync("click");
+  await openButtons[1].dispatchAsync("click");
+  assert.deepEqual(requests.slice(1), [
+    { url: `${artifactLinks.transcricao}/open`, method: "POST" },
+    { url: `${artifactLinks.notas}/open`, method: "POST" },
+  ]);
+});
+
+test("inicializa dias da retenção uma vez e respeita cancelamento da confirmação", async () => {
+  const requests = [];
+  const payload = {
+    jobs: [],
+    pending_events: [],
+    warnings: [],
+    audio_retention_days: 5,
+  };
+  const nodes = await runDashboard(payload, [], {
+    confirm: () => false,
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const days = nodes.get("retention-days");
+  const button = nodes.get("clean-audio");
+
+  assert.equal(days.value, "5");
+  days.value = "2";
+  await nodes.refresh();
+  assert.equal(days.value, "2");
+  await button.dispatchAsync("click");
+
+  assert.equal(button.disabled, false);
+  assert.equal(requests.some((request) => request.method === "POST"), false);
+});
+
+test("limpeza informa o resultado, desabilita durante a execução e atualiza o painel", async () => {
+  const payload = {
+    jobs: [],
+    pending_events: [],
+    warnings: [],
+    audio_retention_days: 5,
+  };
+  let finishCleanup;
+  const requests = [];
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (url, options = {}) => {
+      requests.push({ url, method: options.method || "GET" });
+      if (options.method === "POST") {
+        return new Promise((resolve) => {
+          finishCleanup = () =>
+            resolve({
+              ok: true,
+              json: async () => ({
+                removed_events: ["reuniao-a"],
+                removed_files: ["a.wav", "mic.pcm"],
+                ignored_events: [{ event: "reuniao-b", reason: "recente" }],
+              }),
+            });
+        });
+      }
+      return { ok: true, json: async () => payload };
+    },
+  });
+  const button = nodes.get("clean-audio");
+  const status = nodes.get("retention-status");
+  const cleaning = button.dispatchAsync("click");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(button.disabled, true);
+  assert.match(status.textContent, /Verificando/);
+  finishCleanup();
+  await cleaning;
+
+  assert.equal(button.disabled, false);
+  assert.equal(status.attributes.role, "status");
+  assert.match(status.textContent, /1 evento/);
+  assert.match(status.textContent, /2 arquivos/);
+  assert.match(status.textContent, /1 evento preservado/);
+  assert.equal(requests.filter((request) => request.method === "GET").length, 2);
+});
+
+test("falha na limpeza é anunciada sem marcar sucesso", async () => {
+  const payload = {
+    jobs: [],
+    pending_events: [],
+    warnings: [],
+    audio_retention_days: 5,
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (_url, options = {}) => ({
+      ok: options.method !== "POST",
+      json: async () => payload,
+    }),
+  });
+
+  await nodes.get("clean-audio").dispatchAsync("click");
+
+  const status = nodes.get("retention-status");
+  assert.equal(status.attributes.role, "alert");
+  assert.match(status.textContent, /não foi possível/i);
+  assert.equal(nodes.get("clean-audio").disabled, false);
+});
+
+test("HTML inclui controles de retenção manual junto à atualização", () => {
+  const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+
+  assert.match(html, /id="retention-days"/);
+  assert.match(html, /id="clean-audio"/);
+  assert.match(html, /id="retention-status"/);
+  assert.match(html, /id="refresh"/);
 });
 
 test("exibe nome literal da pasta nos detalhes com e sem job", async () => {
@@ -406,7 +985,11 @@ test("separa eventos mistos do mesmo job e mantém etapa, erro e artefatos", asy
   assert.match(textOf(completedCard), /daily produto/);
   assert.match(textOf(completedCard), /18\/12 · 09:30/);
   assert.equal(
-    descendants(completedCard).filter((node) => node.tagName === "a").length,
+    descendants(completedCard).filter(
+      (node) =>
+        node.tagName === "button" &&
+        ["Abrir transcrição", "Abrir notas"].includes(node.textContent),
+    ).length,
     2,
   );
   assert.match(textOf(attentionCard), /revisao orcamento/);

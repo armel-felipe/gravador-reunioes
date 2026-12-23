@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import subprocess
+import threading
 from pathlib import Path
 from urllib.parse import quote
 
+import yaml
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
+from scripts.event_deletion import delete_event_folder
 from scripts.job_status import list_recent_job_statuses, load_confined_job
+from scripts.limpar import executar_limpeza_audios
 from scripts.pendentes import eventos_pendentes
 from scripts.processamento import (
+    JobAlreadyRunning,
     _material_root,
     stage_output_path,
     validate_stage_output,
@@ -26,6 +32,29 @@ ARTIFACT_STAGES = {
 ACTIVE_JOB_STATUSES = {"queued", "running", "awaiting_speaker_review"}
 MAX_DASHBOARD_JOBS = 20
 DASHBOARD_DIR = Path(__file__).with_name("dashboard")
+MIN_RETENTION_DAYS = 1
+MAX_RETENTION_DAYS = 9999
+
+
+def _configured_retention_days(project_root: Path) -> int:
+    try:
+        config = yaml.safe_load(
+            (project_root / "config.yaml").read_text(encoding="utf-8")
+        )
+        days = config["limpeza"]["dias_retencao_audio"]
+    except (OSError, UnicodeDecodeError, yaml.YAMLError, KeyError, TypeError):
+        raise HTTPException(
+            status_code=500, detail="configuração de retenção indisponível"
+        )
+    if (
+        not isinstance(days, int)
+        or isinstance(days, bool)
+        or not MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS
+    ):
+        raise HTTPException(
+            status_code=500, detail="configuração de retenção inválida"
+        )
+    return days
 
 
 def _artifact_path(project_root: Path, event: str, artifact: str) -> Path:
@@ -96,6 +125,14 @@ def _event_audio_present(project_root: Path, event: str) -> bool:
 def _hide_archived_event(project_root: Path, job: dict, event: str) -> bool:
     if job.get("status") in ACTIVE_JOB_STATUSES:
         return False
+    event_state = (job.get("events_state") or {}).get(event, {})
+    retention = (
+        event_state.get("audio_retention")
+        if isinstance(event_state, dict)
+        else None
+    )
+    if isinstance(retention, dict) and retention.get("status") == "removed":
+        return False
     if _event_audio_present(project_root, event):
         return False
     try:
@@ -154,6 +191,7 @@ def _enrich_jobs(project_root: Path, jobs: list[dict], warnings: list[str]) -> l
 def create_dashboard_router(project_root: Path) -> APIRouter:
     project_root = Path(project_root).resolve()
     router = APIRouter()
+    retention_lock = threading.Lock()
 
     @router.get("/api/jobs")
     async def jobs():
@@ -192,7 +230,22 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
             result["jobs"][:MAX_DASHBOARD_JOBS],
             result["warnings"],
         )
+        result["audio_retention_days"] = _configured_retention_days(project_root)
         return result
+
+    @router.post("/api/events/{event}/delete")
+    async def delete_event(event: str, payload: dict):
+        confirmation = payload.get("confirmation") if isinstance(payload, dict) else None
+        try:
+            return await run_in_threadpool(
+                delete_event_folder, project_root, event, confirmation
+            )
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="evento não encontrado")
+        except JobAlreadyRunning as error:
+            raise HTTPException(status_code=409, detail=str(error))
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error))
 
     @router.get("/api/jobs/{job_id}/events/{event}/artifacts/{artifact}")
     async def artifact(job_id: str, event: str, artifact: str):
@@ -204,6 +257,59 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
             raise HTTPException(status_code=404, detail="evento não encontrado")
         path = _artifact_path(project_root, event, artifact)
         return FileResponse(path)
+
+    @router.post(
+        "/api/jobs/{job_id}/events/{event}/artifacts/{artifact}/open",
+        status_code=202,
+    )
+    async def open_artifact(job_id: str, event: str, artifact: str):
+        try:
+            job = load_confined_job(project_root, job_id)
+        except (OSError, TypeError, ValueError, UnicodeDecodeError):
+            raise HTTPException(status_code=404, detail="job não encontrado")
+        if event not in job.get("events", []):
+            raise HTTPException(status_code=404, detail="evento não encontrado")
+        path = _artifact_path(project_root, event, artifact)
+        try:
+            subprocess.Popen(
+                ["/usr/bin/open", str(path)],
+                close_fds=True,
+            )
+        except OSError:
+            raise HTTPException(
+                status_code=500, detail="não foi possível abrir o artefato"
+            )
+        return {"status": "opening"}
+
+    @router.post("/api/audio/retention")
+    async def audio_retention(payload: dict):
+        days = payload.get("days") if isinstance(payload, dict) else None
+        if (
+            not isinstance(days, int)
+            or isinstance(days, bool)
+            or not MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="dias deve ser um inteiro entre 1 e 9999",
+            )
+        if not retention_lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=409, detail="limpeza de áudio já está em andamento"
+            )
+        try:
+            try:
+                report = await run_in_threadpool(
+                    executar_limpeza_audios,
+                    str(_material_root(project_root)),
+                    days,
+                    project_root=project_root,
+                )
+            except ValueError as error:
+                raise HTTPException(status_code=422, detail=str(error))
+            return report
+        finally:
+            retention_lock.release()
 
     @router.get("/painel")
     async def dashboard():

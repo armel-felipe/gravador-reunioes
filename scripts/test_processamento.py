@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 import shutil
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -24,10 +25,13 @@ from processamento import (
     run_job,
     stage_output_path,
     save_job,
+    submission_lock,
     validate_event_name,
     validate_stage_output,
 )
+import processamento as processamento_module
 from job_status import effective_job_status, list_recent_job_statuses
+from event_deletion import delete_event_folder
 import importlib.util
 
 CLI_SPEC = importlib.util.spec_from_file_location(
@@ -55,6 +59,19 @@ def _create_job(project_root, events, model_override=None):
         participants_by_event={event: ["Participante"] for event in events},
         model_override=model_override,
     )
+
+
+@contextmanager
+def _replace_lock_after_acquire(lock_context, lock_path):
+    with lock_context as guard:
+        held_path = lock_path.with_name(f"{lock_path.name}.held")
+        lock_path.rename(held_path)
+        lock_path.write_text("replacement", encoding="utf-8")
+        try:
+            yield guard
+        finally:
+            lock_path.unlink(missing_ok=True)
+            held_path.rename(lock_path)
 
 
 def _write_review(project_root, event, job, status, speaker_ids, confirmed_map=None):
@@ -280,8 +297,10 @@ def test_list_recent_marks_deleted_event_and_persists_manifest(tmp_path):
 
     result = list_recent_job_statuses(tmp_path)
 
-    assert result["jobs"][0]["status"] == "deleted"
-    assert result["jobs"][0]["events_state"][event]["status"] == "deleted"
+    assert result["jobs"] == []
+    saved_job = get_job_status(tmp_path, job["job_id"])
+    assert saved_job["status"] == "deleted"
+    assert saved_job["events_state"][event]["status"] == "deleted"
     manifest_path = tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json"
     persisted = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert persisted["status"] == "deleted"
@@ -321,7 +340,8 @@ def test_list_recent_marks_only_removed_event_deleted_in_multi_event_job(tmp_pat
 
     listed = result["jobs"][0]
     assert listed["status"] == "completed"
-    assert listed["events_state"][first]["status"] == "deleted"
+    assert listed["events"] == [second]
+    assert first not in listed["events_state"]
     assert listed["events_state"][second]["status"] == "completed"
     persisted = json.loads(
         (tmp_path / "99_material/.processamento/jobs" / f"{job['job_id']}.json")
@@ -329,6 +349,207 @@ def test_list_recent_marks_only_removed_event_deleted_in_multi_event_job(tmp_pat
     )
     assert persisted["status"] == "completed"
     assert persisted["events_state"][first]["status"] == "deleted"
+
+
+def test_list_recent_omits_deleted_event_from_current_view_and_preserves_history(
+    tmp_path,
+):
+    first = "2026_12_20_10_00_excluir"
+    sibling = "2026_12_20_11_00_preservar"
+    project_with_event(tmp_path, first)
+    (tmp_path / "99_material" / sibling / "audio").mkdir(parents=True)
+    (tmp_path / "99_material" / sibling / "audio" / f"{sibling}.wav").write_bytes(
+        b"fixture"
+    )
+    job = _create_job(tmp_path, [first, sibling])
+    job["status"] = "completed"
+    for state in job["events_state"].values():
+        state["status"] = "completed"
+    save_job(tmp_path, job)
+    shutil.rmtree(tmp_path / "99_material" / first)
+
+    listed = list_recent_job_statuses(tmp_path, limit=None)
+
+    assert len(listed["jobs"]) == 1
+    assert listed["jobs"][0]["events"] == [sibling]
+    assert list(listed["jobs"][0]["events_state"]) == [sibling]
+    assert list(listed["jobs"][0]["participants_by_event"]) == [sibling]
+    saved = get_job_status(tmp_path, job["job_id"])
+    assert saved["events"] == [first, sibling]
+    assert saved["events_state"][first]["status"] == "deleted"
+    assert saved["events_state"][sibling]["status"] == "completed"
+
+
+def test_launch_rejects_missing_event_after_job_creation(tmp_path):
+    event = "2026_12_20_10_00_removed_before_launch"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    shutil.rmtree(tmp_path / "99_material" / event)
+    submitted = []
+
+    def fake_runner(command, **_kwargs):
+        submitted.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with pytest.raises(ValueError, match="evento sem áudio"):
+        launch_job(tmp_path, job["job_id"], command_runner=fake_runner)
+
+    assert submitted == []
+    rejected = get_job_status(tmp_path, job["job_id"])
+    assert rejected["status"] == "rejected"
+    assert event in rejected["error"]
+
+
+def test_resume_batch_skips_deleted_event_and_worker_preserves_tombstone(tmp_path):
+    deleted_event = "2026_12_20_10_00_deleted_batch_event"
+    failed_event = "2026_12_20_10_01_failed_batch_event"
+    project_with_event(tmp_path, deleted_event)
+    failed_audio = tmp_path / "99_material" / failed_event / "audio"
+    failed_audio.mkdir(parents=True)
+    (failed_audio / f"{failed_event}.wav").write_bytes(b"failed event audio")
+    job = _create_job(tmp_path, [deleted_event, failed_event])
+    job["status"] = "completed_with_errors"
+    job["events_state"][deleted_event]["status"] = "completed"
+    job["events_state"][failed_event]["status"] = "failed"
+    save_job(tmp_path, job)
+
+    delete_event_folder(tmp_path, deleted_event, "EXCLUIR")
+    launch_commands = []
+    resume_code = processar_cli.main(
+        ["resume", "--job-id", job["job_id"]],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            launch_commands.append(command)
+            or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    assert resume_code == 0
+    assert len(launch_commands) == 1
+    resumed = get_job_status(tmp_path, job["job_id"])
+    assert resumed["status"] == "queued"
+    assert resumed["events_state"][deleted_event]["status"] == "deleted"
+
+    stage_commands = []
+
+    def fail_one_stage(command, **_kwargs):
+        stage_commands.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "falha controlada")
+
+    completed = run_job(tmp_path, job["job_id"], command_runner=fail_one_stage)
+
+    assert completed["events_state"][deleted_event]["status"] == "deleted"
+    assert completed["events_state"][failed_event]["status"] == "failed"
+    assert len(stage_commands) == 1
+    assert stage_commands[0][-1] == failed_event
+    assert not (tmp_path / "99_material" / deleted_event).exists()
+
+
+def test_resume_batch_skips_completed_event_after_audio_retention(tmp_path):
+    retained_event = "2026_12_20_10_00_retained_batch_event"
+    failed_event = "2026_12_20_10_01_failed_after_retention"
+    project_with_event(tmp_path, retained_event)
+    failed_audio = tmp_path / "99_material" / failed_event / "audio"
+    failed_audio.mkdir(parents=True)
+    (failed_audio / f"{failed_event}.wav").write_bytes(b"failed event audio")
+    for stage in ("alinhar", "notas"):
+        output = stage_output_path(tmp_path, retained_event, stage)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("# saída válida\n", encoding="utf-8")
+    wav = tmp_path / "99_material" / retained_event / "audio" / f"{retained_event}.wav"
+    old_timestamp = time.time() - 10 * 86400
+    os.utime(wav, (old_timestamp, old_timestamp))
+
+    job = _create_job(tmp_path, [retained_event, failed_event])
+    job["status"] = "completed_with_errors"
+    job["events_state"][retained_event]["status"] = "completed"
+    job["events_state"][failed_event]["status"] = "failed"
+    save_job(tmp_path, job)
+    from limpar import executar_limpeza_audios
+
+    retention = executar_limpeza_audios(
+        str(tmp_path / "99_material"), 5, project_root=tmp_path
+    )
+    assert retention["removed_events"] == [retained_event]
+
+    launch_commands = []
+    resume_code = processar_cli.main(
+        ["resume", "--job-id", job["job_id"]],
+        project_root=tmp_path,
+        command_runner=lambda command, **kwargs: (
+            launch_commands.append(command)
+            or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    assert resume_code == 0
+    assert len(launch_commands) == 1
+    resumed = get_job_status(tmp_path, job["job_id"])
+    assert resumed["status"] == "queued"
+    assert (
+        resumed["events_state"][retained_event]["audio_retention"]["status"]
+        == "removed"
+    )
+    assert resumed["events_state"][failed_event]["status"] == "failed"
+
+
+def test_launch_with_no_runnable_events_does_not_submit_worker(tmp_path):
+    first = "2026_12_20_10_00_all_deleted_first"
+    second = "2026_12_20_10_01_all_deleted_second"
+    project_with_event(tmp_path, first)
+    second_audio = tmp_path / "99_material" / second / "audio"
+    second_audio.mkdir(parents=True)
+    (second_audio / f"{second}.wav").write_bytes(b"fixture")
+    job = _create_job(tmp_path, [first, second])
+    job["status"] = "completed_with_errors"
+    for event in (first, second):
+        job["events_state"][event]["status"] = "completed"
+    save_job(tmp_path, job)
+
+    delete_event_folder(tmp_path, first, "EXCLUIR")
+    delete_event_folder(tmp_path, second, "EXCLUIR")
+    submitted = []
+
+    result = launch_job(
+        tmp_path,
+        job["job_id"],
+        command_runner=lambda command, **kwargs: (
+            submitted.append(command)
+            or subprocess.CompletedProcess(command, 0, "", "")
+        ),
+    )
+
+    assert result["status"] == "deleted"
+    assert submitted == []
+    saved = get_job_status(tmp_path, job["job_id"])
+    assert saved["events_state"][first]["status"] == "deleted"
+    assert saved["events_state"][second]["status"] == "deleted"
+
+
+def test_cli_status_hides_deleted_event_but_keeps_direct_job_history(
+    tmp_path, capsys
+):
+    event = "2026_12_20_10_00_cli_deleted"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    job["status"] = "completed"
+    job["events_state"][event]["status"] = "completed"
+    save_job(tmp_path, job)
+
+    delete_event_folder(tmp_path, event, "EXCLUIR")
+    assert processar_cli.main(["status"], project_root=tmp_path) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["jobs"] == []
+
+    assert (
+        processar_cli.main(
+            ["status", "--job-id", job["job_id"]], project_root=tmp_path
+        )
+        == 0
+    )
+    historical = json.loads(capsys.readouterr().out)
+    assert historical["jobs"][0]["events"] == [event]
+    assert historical["jobs"][0]["events_state"][event]["status"] == "deleted"
 
 
 def test_list_recent_does_not_mark_existing_event_without_audio_deleted(tmp_path):
@@ -359,7 +580,11 @@ def test_list_recent_isolates_manifest_with_non_string_event(tmp_path):
     result = list_recent_job_statuses(tmp_path)
 
     assert result["jobs"][0]["status"] == "completed"
-    assert result["jobs"][0]["events"] == [event, {"invalid": "event"}]
+    assert result["jobs"][0]["events"] == [{"invalid": "event"}]
+    assert get_job_status(tmp_path, job["job_id"])["events"] == [
+        event,
+        {"invalid": "event"},
+    ]
 
 
 def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):
@@ -375,6 +600,227 @@ def test_event_lock_is_exclusive_and_released_after_exception(tmp_path):
 
     with event_lock(tmp_path, event):
         pass
+
+
+@pytest.mark.parametrize(
+    ("lock_kind", "swap_part"),
+    [
+        ("submission", "control"),
+        ("event", "event"),
+        ("event", "control"),
+    ],
+)
+def test_lock_symlink_swap_is_rejected_without_creating_outside_lock(
+    tmp_path, monkeypatch, lock_kind, swap_part
+):
+    event = "2026_10_21_09_00_symlink_swap"
+    project_with_event(tmp_path, event)
+    material = tmp_path / "99_material"
+
+    if lock_kind == "submission":
+        target_dir = material / ".processamento"
+        parent_dir = material
+        lock_path = target_dir / "submit.lock"
+        outside_dir = tmp_path / "outside-submission-control"
+        lock_context = lambda: submission_lock(tmp_path)
+    elif swap_part == "event":
+        target_dir = material / event
+        parent_dir = material
+        lock_path = target_dir / ".processamento" / "worker.lock"
+        outside_dir = tmp_path / "outside-event"
+        (outside_dir / ".processamento").mkdir(parents=True)
+        lock_context = lambda: event_lock(tmp_path, event)
+    else:
+        target_dir = material / event / ".processamento"
+        parent_dir = material / event
+        lock_path = target_dir / "worker.lock"
+        outside_dir = tmp_path / "outside-event-control"
+        lock_context = lambda: event_lock(tmp_path, event)
+
+    target_dir.mkdir(parents=True, exist_ok=True)
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    target_parent_identity = (parent_dir.stat().st_dev, parent_dir.stat().st_ino)
+    original_os_open = os.open
+    original_path_open = Path.open
+    swapped = []
+
+    def during_swap(open_call):
+        backup = target_dir.with_name(f"{target_dir.name}.held")
+        target_dir.rename(backup)
+        target_dir.symlink_to(outside_dir, target_is_directory=True)
+        try:
+            return open_call()
+        finally:
+            target_dir.unlink()
+            backup.rename(target_dir)
+            swapped.append(True)
+
+    def path_open(path, *args, **kwargs):
+        if Path(path) == lock_path:
+            return during_swap(lambda: original_path_open(path, *args, **kwargs))
+        return original_path_open(path, *args, **kwargs)
+
+    def descriptor_open(path, flags, mode=0o777, *, dir_fd=None):
+        if path == target_dir.name and dir_fd is not None:
+            parent_stat = os.fstat(dir_fd)
+            if (parent_stat.st_dev, parent_stat.st_ino) == target_parent_identity:
+                return during_swap(
+                    lambda: original_os_open(
+                        path, flags, mode, dir_fd=dir_fd
+                    )
+                )
+        return original_os_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(Path, "open", path_open)
+    monkeypatch.setattr(os, "open", descriptor_open)
+
+    with pytest.raises((OSError, ValueError)):
+        with lock_context():
+            pass
+
+    assert swapped
+    assert not lock_path.exists()
+    if lock_kind == "submission":
+        assert not (outside_dir / "submit.lock").exists()
+    elif swap_part == "event":
+        assert not (outside_dir / ".processamento" / "worker.lock").exists()
+    else:
+        assert not (outside_dir / "worker.lock").exists()
+
+
+@pytest.mark.parametrize("lock_kind", ["submission", "event"])
+def test_lock_guard_detects_replacement(tmp_path, lock_kind):
+    event = "2026_10_21_09_00_lock_identity"
+    project_with_event(tmp_path, event)
+    if lock_kind == "submission":
+        lock_context = submission_lock(tmp_path)
+        lock_path = tmp_path / "99_material" / ".processamento" / "submit.lock"
+    else:
+        lock_context = event_lock(tmp_path, event)
+        lock_path = (
+            tmp_path / "99_material" / event / ".processamento" / "worker.lock"
+        )
+
+    with lock_context as guard:
+        held_path = lock_path.with_name(f"{lock_path.name}.held")
+        lock_path.rename(held_path)
+        lock_path.write_text("replacement", encoding="utf-8")
+        try:
+            with pytest.raises(ValueError, match="lock"):
+                guard.assert_current()
+        finally:
+            lock_path.unlink(missing_ok=True)
+            held_path.rename(lock_path)
+
+
+@pytest.mark.parametrize("operation", ["create_job", "launch_job"])
+def test_submission_consumers_validate_guard_after_yield(
+    tmp_path, monkeypatch, operation
+):
+    event = "2026_10_21_09_00_submission_guard_consumer"
+    project_with_event(tmp_path, event)
+    if operation == "launch_job":
+        job = _create_job(tmp_path, [event])
+    lock_path = tmp_path / "99_material" / ".processamento" / "submit.lock"
+    original_lock = processamento_module.submission_lock
+    monkeypatch.setattr(
+        processamento_module,
+        "submission_lock",
+        lambda *args, **kwargs: _replace_lock_after_acquire(
+            original_lock(*args, **kwargs), lock_path
+        ),
+    )
+    commands = []
+
+    def command_runner(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    with pytest.raises(ValueError, match="identidade do lock"):
+        if operation == "create_job":
+            create_job(tmp_path, [event], {event: ["Participante"]})
+        else:
+            launch_job(tmp_path, job["job_id"], command_runner=command_runner)
+
+    assert commands == []
+    jobs_dir = tmp_path / "99_material" / ".processamento" / "jobs"
+    if operation == "create_job":
+        assert not list(jobs_dir.glob("*.json"))
+    else:
+        assert get_job_status(tmp_path, job["job_id"])["status"] == "queued"
+
+
+def test_job_write_stays_in_held_control_directory_if_name_is_replaced(
+    tmp_path, monkeypatch
+):
+    event = "2026_10_21_09_00_anchored_job_write"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    material = tmp_path / "99_material"
+    control_dir = material / ".processamento"
+    held_dir = material / ".processamento.held"
+    original_assert = processamento_module._LockGuard.assert_current
+    target_guard = None
+    armed = False
+    swapped = False
+
+    def replace_control_after_validation(guard):
+        nonlocal swapped
+        original_assert(guard)
+        if armed and guard is target_guard and not swapped:
+            control_dir.rename(held_dir)
+            control_dir.mkdir()
+            swapped = True
+
+    monkeypatch.setattr(
+        processamento_module._LockGuard,
+        "assert_current",
+        replace_control_after_validation,
+    )
+    try:
+        with processamento_module.submission_lock(tmp_path) as guard:
+            target_guard = guard
+            armed = True
+            with pytest.raises(ValueError, match="identidade do lock"):
+                save_job(tmp_path, job, lock_guard=guard)
+            assert not list(control_dir.rglob("*.json"))
+    finally:
+        if control_dir.is_symlink():
+            control_dir.unlink()
+        elif control_dir.exists():
+            shutil.rmtree(control_dir)
+        if held_dir.exists():
+            held_dir.rename(control_dir)
+
+    assert swapped
+
+
+def test_worker_validates_event_guard_after_yield_before_mutating_event(
+    tmp_path, monkeypatch
+):
+    event = "2026_10_21_09_00_worker_guard_consumer"
+    project_with_event(tmp_path, event)
+    job = _create_job(tmp_path, [event])
+    lock_path = tmp_path / "99_material" / event / ".processamento" / "worker.lock"
+    original_lock = processamento_module.event_lock
+    monkeypatch.setattr(
+        processamento_module,
+        "event_lock",
+        lambda *args, **kwargs: _replace_lock_after_acquire(
+            original_lock(*args, **kwargs), lock_path
+        ),
+    )
+    commands = []
+
+    def command_runner(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "injected failure")
+
+    with pytest.raises(ValueError, match="identidade do lock"):
+        run_job(tmp_path, job["job_id"], command_runner=command_runner)
+
+    assert commands == []
+    assert get_job_status(tmp_path, job["job_id"])["events_state"][event]["status"] == "queued"
 
 
 def test_run_job_executes_pipeline_in_order_and_records_state(tmp_path):

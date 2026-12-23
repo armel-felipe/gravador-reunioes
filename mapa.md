@@ -51,10 +51,11 @@ A fonte canônica de manutenção é `.opencode/skills/{skill}/SKILL.md` — a g
 **Acionada por:** "limpa o material", "limpa os áudios antigos" — ou pela automação diária (08:00)
 
 **O que faz:**
-1. Roda `05_limpar.py`
-2. Apaga a pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias (padrão: 8; usa o mtime do WAV mais recente e exige nota final)
-3. **Mantém** transcrições e notas de cada evento
-4. Reporta quantos arquivos foram apagados e o espaço liberado
+1. Roda `05_limpar.py`, usando `limpeza.dias_retencao_audio` do `config.yaml` (5 dias nesta configuração)
+2. Usa a modificação do WAV mais recente e exige transcrição diarizada e notas finais válidas; preserva jobs ativos e eventos aguardando revisão de falantes
+3. Remove somente `audio/`, mantendo transcrições, notas e demais arquivos do evento fora dessa pasta
+4. Registra `audio_retention.status=removed`, data e limite sem alterar o status do job; o painel também permite uma execução manual com outro limite, válido somente para ela
+5. A limpeza automática e a manual compartilham a mesma lógica; o painel informa removidos e preservados e mantém **Áudio removido** visível
 
 ---
 
@@ -115,7 +116,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 ### `05_limpar.py` — Limpeza de áudios antigos
 - **Entrada:** `99_material/` (eventos com `audio/`)
-- **Saída:** pasta `audio/` de eventos com mais de `limpeza.dias_retencao_audio` dias apagada (transcrições e notas mantidas)
+- **Saída:** remove apenas `audio/` quando o WAV mais recente excede `limpeza.dias_retencao_audio`, a transcrição diarizada e as notas passam pela validação, não há job ativo e o evento não aguarda revisão de falantes. Mantém todos os arquivos fora de `audio/` e persiste o metadado de áudio removido sem alterar o status do processamento. A execução automática e a rota manual do painel chamam a lógica compartilhada em `limpar.py`.
 - **Uso:** `.venv/bin/python scripts/05_limpar.py`
 
 ### `06_pendentes.py` — Lista de pendentes
@@ -126,7 +127,7 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 ### `07_processar.py` — Jobs locais sob demanda
 - **Entrada:** `start --evento <nome_base>` ou `start --pendentes` (snapshot atual)
 - **Saída:** job ID imediato; manifesto em `99_material/.processamento/jobs/`, estado e log em cada evento
-- **Lógica:** submete um worker one-shot via `launchctl`; não depende do tempo limite do chat e não tem timeout total. Cada chamada ao LLM na etapa de notas tem timeout próprio. `status` lista jobs recentes; `resume` retoma etapas ausentes usando saídas válidas. Repouso do Mac pausa o job.
+- **Lógica:** submete um worker one-shot via `launchctl`; não depende do tempo limite do chat e não tem timeout total. Cada chamada ao LLM na etapa de notas tem timeout próprio. `status` lista a projeção corrente sem eventos `deleted`; `status --job-id` mantém a visão histórica. `resume` retoma etapas ausentes usando saídas válidas. Repouso do Mac pausa o job.
 - **Uso:** `.venv/bin/python scripts/07_processar.py start --evento <nome_base>`; `status`; `resume --job-id <job_id>`
 
 ---
@@ -139,14 +140,16 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 | `alinhar.py` | Lógica pura de alinhamento e rótulo de exibição (testável, usada pelo `03_alinhar.py` e pelo `notas.py`) |
 | `mapear_microfone.py` | Lógica pura e execução do mapa do microfone (testável, usada pelo estágio `mapear` do worker) |
 | `notas.py` | Lógica de prompt, composição da lista de participantes e chamada ao perfil LLM ativo (testável, usada pelo `04_notas.py`) |
-| `limpar.py` | Lógica pura de limpeza (testável, usada pelo `05_limpar.py`) |
+| `limpar.py` | Critérios e execução compartilhada da limpeza (testeável; usada por `05_limpar.py` e pela rota manual do painel); coordena submissão/worker/captura com exclusão, remove `audio/` pelo descritor do evento e revalida guards antes de remover ou persistir estado |
 | `pendentes.py` | Lógica de listagem de pendentes (testável, usada pelo `06_pendentes.py`) |
-| `processamento.py` | Manifestos, locks por evento, validação de etapas, logs e worker sequencial dos jobs locais |
-| `job_status.py` | Listagem e reconciliação resiliente dos jobs: consulta `launchd`, marca como `deleted` eventos terminais com pasta removida e ordena para CLI/painel |
-| `test_processamento.py` | Testes de persistência, retomada, lotes, status e submissão do launchd |
+| `processamento.py` | Manifestos, locks por evento e trava compartilhada de submissão (criação/lançamento/captura/retenção/exclusão), abertos com `dir_fd`/`O_NOFOLLOW` e guardas que verificam identidade por inode; grava jobs, estado e logs relativamente aos descritores verificados, valida áudio somente para eventos que precisam de processamento, mantém etapas/worker sequenciais e pula tombstones ou saídas concluídas cujo áudio foi removido por retenção |
+| `job_status.py` | Listagem e reconciliação resiliente: consulta `launchd`, persiste tombstones `deleted` para eventos terminais removidos, omite-os da projeção corrente da CLI/painel e preserva a consulta histórica por ID |
+| `event_deletion.py` | Exclui permanentemente somente eventos atuais de job ou pendências sob a raiz configurada; exige `EXCLUIR`, rejeita diretórios de controle, pastas arbitrárias e links simbólicos, compara o inode com o evento bloqueado, move a entrada para quarentena temporária e remove o conteúdo pelo descritor do evento, preservando histórico e irmãos |
+| `test_processamento.py` | Testes de persistência, retomada de lotes com eventos excluídos/áudio retido, substituição de locks por symlinks, identidade dos guards, estados sem trabalho executável, status, reconciliação e submissão do launchd |
+| `test_event_deletion.py` | Testes de confirmação, confinamento, troca de locks, identidade antes da exclusão, estados ativos, tombstones e preservação de irmãos/histórico |
 | `test_alinhar.py` | Testes do alinhamento |
 | `test_notas.py` | Testes de prompts, lista de participantes e geração de notas |
-| `test_limpar.py` | Testes da limpeza |
+| `test_limpar.py` | Testes da limpeza, validação de saídas e concorrência determinística entre retenção e exclusão |
 | `test_pendentes.py` | Testes da listagem de pendentes |
 | `test_fundir.py` | Testes da fusão de speakers (inclui regressão do `KeyError` de speaker sem embedding) |
 | `test_mapear_microfone.py` | Testes do mapa do microfone (decisão por similaridade, taxa do PCM e casos sem microfone) |
@@ -158,13 +161,13 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
 
 | Arquivo | Função |
 |---|---|
-| `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin e nome, salva e mixa. Escuta só em `127.0.0.1:8765` |
-| `dashboard.py` | `GET /painel`, `GET /api/jobs` (jobs e `pending_events`) e rotas seguras para transcrição/notas; limita a 20 jobs, isola manifestos inválidos, reconcilia eventos removidos como `deleted` e oculta estados deletados/arquivados |
-| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; Kanban responsivo de cinco colunas (Aguardando, Em andamento, Revisão, Concluído e Com atenção), um cartão por pasta com estado do evento mais recentemente atualizado (deduplicado antes dos filtros), pendências independentes dos filtros de jobs, detalhes expansíveis com o nome literal da pasta e botão quadrado para copiá-lo (inclusive sem job), abertura preservada durante o polling, polling de 3 segundos, seletor local de período (últimos X dias/semanas/meses ou intervalo inclusivo personalizado), seleção múltipla de status, assets com URLs versionadas contra cache obsoleto e estados de conexão/vazio/erro |
+| `main.py` | API FastAPI: `GET /health`, WebSocket `/ws` e router do painel. Recebe áudio da extensão (canais `tab` e `mic`), valida Origin/nome, serializa o início da captura com submissão e mantém o lock do evento até `end`/desconexão. Escuta só em `127.0.0.1:8765` |
+| `dashboard.py` | `GET /painel`, `GET /api/jobs` (padrão de retenção e `pending_events`), abertura segura por `POST /api/jobs/{job_id}/events/{event}/artifacts/{artifact}/open`, limpeza por `POST /api/audio/retention` e exclusão por `POST /api/events/{event}/delete` com `{"confirmation":"EXCLUIR"}`; limita a 20 jobs, isola manifestos inválidos, oculta tombstones e mapeia erros de exclusão |
+| `dashboard/` | `index.html`, `dashboard.css`, `dashboard.js` e `dashboard_filters.js`; Kanban responsivo de cinco colunas, um cartão atual por pasta, pendências fora dos filtros, detalhes com nome literal e cópia, abertura de transcrição/notas, limpeza manual de áudio e lixeira por evento com diálogo acessível e confirmação exata `EXCLUIR` (desabilitada se evento ou job estiver na fila, execução ou revisão; anuncia a pasta literal), feedback de erro/sucesso e alvo preservado durante o polling; polling de 3s, filtros locais, assets versionados e estados de conexão/vazio/erro |
 | `audio_store.py` | `AudioStore`: salva os brutos (`.pcm` de cada canal em `bruto/`) e mixa em `.wav` 16kHz mono via ffmpeg |
-| `test_audio_store.py` | Teste do fluxo de armazenamento + mixagem |
-| `test_dashboard.py` | Testes da API, lista de pendências, links de artefatos, segurança de caminhos, ocultação de áudio retido e contrato dos assets |
-| `dashboard.test.js` | Testes de renderização das colunas e contagens, agrupamento por etapa, filtros, deduplicação de jobs históricos por pasta e timestamps, nome literal da pasta e botão de cópia com e sem job, conteúdo copiado e feedback para sucesso/falha, persistência dos detalhes abertos, deduplicação de pendências visíveis, links de artefatos e estados vazios |
+| `test_audio_store.py` | Testes do armazenamento/mixagem e do lock de captura no endpoint WebSocket, inclusive liberação após `end` e desconexão |
+| `test_dashboard.py` | Testes da API de jobs/exclusão, rejeição de diretórios que não são eventos, padrão de retenção, pendências, abertura segura de artefatos, persistência de tombstones, segurança de caminhos e contrato dos assets |
+| `dashboard.test.js` | Testes de colunas/filtros, exclusão por card e estados bloqueados, diálogo/validação/cancelamento/erro, polling, ações de artefatos e limpeza, acessibilidade e estados vazios |
 | `dashboard_filters.test.js` | Testes Node da extração de data, agrupamento de etapas, prioridade de status terminal e filtragem seletiva de jobs/eventos |
 | `requirements.txt` | Dependências do servidor (fastapi, uvicorn, websockets, pytest) |
 
@@ -228,8 +231,8 @@ O popup da extensão também controla o mesmo job depois que o host Native Messa
     └─ 04_notas.py        → <evento>/notas/<evento>.md (resumo + plano de ação)
     │
     ▼
-[Painel] http://127.0.0.1:8765/painel → acompanha jobs e abre artefatos (polling 3s)
+[Painel] http://127.0.0.1:8765/painel → acompanha jobs, abre artefatos, limpa áudio e exclui pastas inativas com confirmação (polling 3s)
     │
     ▼
-[Automação diária 08:00] skill limpar-material → apaga áudios > 8 dias
+[Automação diária 08:00] skill limpar-material → limpeza compartilhada com a API: limite do config.yaml, transcrição diarizada + notas válidas, sem job ativo
 ```

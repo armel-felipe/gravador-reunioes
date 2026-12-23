@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Painel de processamento</title>
-    <link rel="stylesheet" href="/painel/dashboard.css?v=20261223-1">
+    <link rel="stylesheet" href="/painel/dashboard.css?v=20261223-3">
   </head>
   <body>
     <main class="shell">
@@ -24,12 +24,20 @@
         <div class="toolbar">
           <span id="connection-status" class="connection pending">Conectando…</span>
           <button id="refresh" type="button">Atualizar</button>
+          <div class="retention-control" role="group" aria-label="Limpeza manual de áudio">
+            <label for="retention-days">Áudios com mais de</label>
+            <input id="retention-days" type="number" min="1" max="9999" step="1" inputmode="numeric">
+            <span class="retention-unit">dias</span>
+            <button id="clean-audio" class="button-secondary" type="button">Remover áudios elegíveis</button>
+          </div>
         </div>
       </header>
 
       <section class="meta" aria-live="polite">
         <span id="last-updated">Ainda não atualizado</span>
       </section>
+      <p id="retention-status" class="retention-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
+      <p id="delete-event-status" class="delete-event-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <section class="filters" aria-label="Filtros dos processamentos">
         <details id="period-filter" class="period-filter">
           <summary id="period-summary">Período: todo o período</summary>
@@ -123,7 +131,54 @@
         </section>
       </section>
     </main>
-    <script src="/painel/dashboard_filters.js?v=20261223-1"></script>
-    <script src="/painel/dashboard.js?v=20261223-1"></script>
+    <dialog
+      id="delete-event-dialog"
+      class="delete-dialog"
+      aria-labelledby="delete-event-title"
+      aria-describedby="delete-event-description delete-event-name"
+    >
+      <div class="delete-dialog-content">
+        <h2 id="delete-event-title">Excluir pasta do evento?</h2>
+        <p id="delete-event-description">
+          Esta ação apaga permanentemente a pasta do evento, incluindo áudio,
+          transcrições, notas e estado local. O histórico dos jobs será preservado.
+        </p>
+        <p class="delete-event-folder">
+          Pasta: <code id="delete-event-name"></code>
+        </p>
+        <label for="delete-confirmation">
+          Digite <strong>EXCLUIR</strong> para habilitar a exclusão.
+        </label>
+        <input
+          id="delete-confirmation"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          autocapitalize="off"
+        >
+        <p
+          id="delete-event-error"
+          class="delete-event-error"
+          role="alert"
+          tabindex="-1"
+          hidden
+        ></p>
+        <div class="delete-dialog-actions">
+          <button id="cancel-delete-event" class="button-secondary" type="button">
+            Cancelar
+          </button>
+          <button
+            id="confirm-delete-event"
+            class="button-danger"
+            type="button"
+            disabled
+          >
+            Excluir pasta
+          </button>
+        </div>
+      </div>
+    </dialog>
+    <script src="/painel/dashboard_filters.js?v=20261223-2"></script>
+    <script src="/painel/dashboard.js?v=20261223-3"></script>
   </body>
 </html>

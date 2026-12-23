@@ -205,10 +205,38 @@ def list_recent_job_statuses(
         raise ValueError("limite de jobs inválido")
 
     jobs, warnings = _read_job_manifests(project_root)
-    views = [
-        effective_job_status(project_root, job, command_runner=command_runner)
-        for job in jobs
-    ]
+    views = []
+    for job in jobs:
+        view = effective_job_status(project_root, job, command_runner=command_runner)
+        events = view.get("events")
+        states = view.get("events_state")
+        if isinstance(events, list) and isinstance(states, dict):
+            visible_events = [
+                event
+                for event in events
+                if not (
+                    isinstance(event, str)
+                    and isinstance(states.get(event), dict)
+                    and states[event].get("status") == "deleted"
+                )
+            ]
+            if not visible_events:
+                continue
+            view = dict(view)
+            view["events"] = visible_events
+            view["events_state"] = {
+                event: state
+                for event, state in states.items()
+                if event in visible_events
+            }
+            participants = view.get("participants_by_event")
+            if isinstance(participants, dict):
+                view["participants_by_event"] = {
+                    event: people
+                    for event, people in participants.items()
+                    if event in visible_events
+                }
+        views.append(view)
     views.sort(key=lambda job: job.get("created_at", ""), reverse=True)
     views.sort(key=lambda job: 0 if job.get("status") in ACTIVE_STATUSES else 1)
     return {

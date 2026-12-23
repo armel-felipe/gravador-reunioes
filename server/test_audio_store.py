@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -121,7 +122,7 @@ def test_rejeita_chunk_sobreposto_sem_corromper_o_proximo():
         store.append("tab", b"\x03\x00" * 2, start_frame=6)
 
 
-def test_endpoint_rejeita_chunk_invalido_sem_abortar_sessao(monkeypatch):
+def test_endpoint_rejeita_chunk_invalido_sem_abortar_sessao(monkeypatch, tmp_path):
     import asyncio
     from server import main
 
@@ -164,7 +165,11 @@ def test_endpoint_rejeita_chunk_invalido_sem_abortar_sessao(monkeypatch):
 
     store = FakeStore()
     monkeypatch.setattr(main, "AudioStore", lambda *_args, **_kwargs: store)
-    monkeypatch.setattr(main, "AUDIO_DIR", Path("."))
+    (tmp_path / "config.yaml").write_text(
+        'caminhos:\n  material_dir: "99_material"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(main, "ROOT", tmp_path)
+    monkeypatch.setattr(main, "AUDIO_DIR", tmp_path / "99_material")
     websocket = FakeWebSocket()
 
     asyncio.run(main.ws_endpoint(websocket))
@@ -173,3 +178,176 @@ def test_endpoint_rejeita_chunk_invalido_sem_abortar_sessao(monkeypatch):
     assert [response["type"] for response in websocket.responses] == [
         "started", "error", "ended",
     ]
+
+
+@pytest.mark.parametrize("end_kind", ["end", "disconnect"])
+def test_endpoint_mantem_lock_de_evento_durante_captura(
+    tmp_path, monkeypatch, end_kind
+):
+    import asyncio
+    from datetime import datetime
+
+    from scripts.processamento import JobAlreadyRunning, event_lock
+    from scripts.event_deletion import delete_event_folder
+    from server import main
+
+    project_root = tmp_path / "project"
+    material = project_root / "99_material"
+    project_root.mkdir()
+    (project_root / "config.yaml").write_text(
+        "caminhos:\n  material_dir: 99_material\n", encoding="utf-8"
+    )
+    event = "2026_12_23_10_00_capture_lock"
+    wav = material / event / "audio" / f"{event}.wav"
+    wav.parent.mkdir(parents=True)
+    wav.write_bytes(b"existing card audio")
+
+    class FixedDatetime:
+        @classmethod
+        def now(cls):
+            return datetime(2026, 12, 23, 10, 0)
+
+    class FakeStore:
+        def __init__(self, *_args, **_kwargs):
+            self.marker = None
+            self.finished = False
+
+        def start_session(self, session_id, *_args):
+            self.marker = material / session_id / "audio" / "bruto" / "capture.pcm"
+            self.marker.parent.mkdir(parents=True, exist_ok=True)
+            self.marker.write_bytes(b"recording")
+
+        def finish(self):
+            self.finished = True
+            return str(wav)
+
+    class FakeWebSocket:
+        headers = {"origin": "chrome-extension://test"}
+
+        def __init__(self):
+            self.messages = iter([
+                {"type": "start", "nome": "capture lock", "sample_rate": 16000},
+                {"type": "end"},
+            ])
+            self.responses = []
+            self.deletion_blocked = False
+
+        async def accept(self):
+            pass
+
+        async def receive_text(self):
+            message = next(self.messages)
+            if message["type"] == "end":
+                try:
+                    delete_event_folder(project_root, event, "EXCLUIR")
+                except JobAlreadyRunning:
+                    self.deletion_blocked = True
+                if end_kind == "disconnect":
+                    raise WebSocketDisconnect()
+            return json.dumps(message)
+
+        async def send_text(self, message):
+            self.responses.append(json.loads(message))
+
+        async def close(self, **_kwargs):
+            pass
+
+    store = FakeStore()
+    monkeypatch.setattr(main, "ROOT", project_root)
+    monkeypatch.setattr(main, "AUDIO_DIR", material)
+    monkeypatch.setattr(main, "datetime", FixedDatetime)
+    monkeypatch.setattr(main, "AudioStore", lambda *_args, **_kwargs: store)
+    websocket = FakeWebSocket()
+
+    asyncio.run(main.ws_endpoint(websocket))
+
+    assert websocket.deletion_blocked
+    assert store.marker.is_file()
+    assert wav.is_file()
+    assert store.finished
+    with event_lock(project_root, event):
+        pass
+
+
+def test_capture_validates_event_guard_before_appending_after_replacement(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    from datetime import datetime
+
+    from server import main
+
+    project_root = tmp_path / "project"
+    material = project_root / "99_material"
+    project_root.mkdir()
+    (project_root / "config.yaml").write_text(
+        "caminhos:\n  material_dir: 99_material\n", encoding="utf-8"
+    )
+    session_id = "2026_12_23_10_00_capture_guard"
+    lock_path = material / session_id / ".processamento" / "worker.lock"
+
+    class FixedDatetime:
+        @classmethod
+        def now(cls):
+            return datetime(2026, 12, 23, 10, 0)
+
+    class FakeStore:
+        def __init__(self, *_args, **_kwargs):
+            self.started = False
+            self.append_calls = 0
+            self.finished = False
+
+        def start_session(self, *_args):
+            self.started = True
+
+        def append(self, *_args, **_kwargs):
+            self.append_calls += 1
+
+        def finish(self):
+            self.finished = True
+            return "audio.wav"
+
+    class FakeWebSocket:
+        headers = {"origin": "chrome-extension://test"}
+
+        def __init__(self):
+            self.messages = iter([
+                {"type": "start", "nome": "capture guard", "sample_rate": 16000},
+                {"type": "audio", "channel": "tab", "data": "AA=="},
+                {"type": "end"},
+            ])
+            self.held_lock = lock_path.with_name("worker.lock.held")
+
+        async def accept(self):
+            pass
+
+        async def receive_text(self):
+            message = next(self.messages)
+            if message["type"] == "audio":
+                lock_path.rename(self.held_lock)
+                lock_path.write_text("replacement", encoding="utf-8")
+            return json.dumps(message)
+
+        async def send_text(self, _message):
+            pass
+
+        async def close(self, **_kwargs):
+            pass
+
+    store = FakeStore()
+    websocket = FakeWebSocket()
+    monkeypatch.setattr(main, "ROOT", project_root)
+    monkeypatch.setattr(main, "AUDIO_DIR", material)
+    monkeypatch.setattr(main, "datetime", FixedDatetime)
+    monkeypatch.setattr(main, "AudioStore", lambda *_args, **_kwargs: store)
+    try:
+        with pytest.raises(ValueError, match="identidade do lock"):
+            asyncio.run(main.ws_endpoint(websocket))
+    finally:
+        lock_path.unlink(missing_ok=True)
+        if websocket.held_lock.exists():
+            websocket.held_lock.rename(lock_path)
+
+    assert store.started
+    assert store.append_calls == 0
+    assert not store.finished

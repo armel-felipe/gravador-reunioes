@@ -12,6 +12,32 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 ## Tasks
 
+### R-033 — Excluir pastas de eventos com confirmação pelo painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-23
+- **Concluída em:** 2026-12-23
+- **Motivo:** Remover do material eventos que não devem mais permanecer no projeto, sem apagar o histórico dos jobs nem eventos irmãos de lotes.
+- **Implementação:** Cada cartão recebeu lixeira e diálogo acessível com confirmação exata `EXCLUIR`; fila, execução ou revisão no estado do evento ou do job bloqueiam a ação, e o nome literal da pasta está ligado à descrição acessível. A API aceita somente eventos atuais do painel, rejeita diretórios de controle/arbitrários e caminhos simbólicos antes de criar locks dentro do alvo inválido, coordena locks de criação/submissão/worker/gravação/retenção e registra tombstones por evento. A limpeza revalida sob lock e não recria estado após exclusão. Retomar lotes pula eventos tombstoned e itens concluídos com áudio removido por retenção, sem afetar irmãos ainda pendentes; nenhum worker é submetido quando não há trabalho executável. Listas correntes do painel/CLI omitem eventos removidos; consulta direta por ID preserva histórico. README e mapa atualizados.
+- **Validação:** suíte Python completa: 276 passaram, 1 foi ignorado e 2 falharam nos testes preexistentes de perfis LLM ausentes em `config.yaml` já alterado antes da tarefa (`test_config_define_llama_cpp_profile` e `test_config_llm_studio_read_timeout_is_20_minutes`); 1 aviso de depreciação Starlette. Suíte Node completa: 106 passaram. Suíte Python afetada após a revisão: 156 passaram, 1 foi ignorado. Conferência visual desktop/mobile e diálogo mobile; a confirmação destrutiva não foi enviada.
+
+### R-034 — Ancorar locks de evento/submissão contra troca de symlink
+- **Prioridade:** 🔴 Alta
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-23
+- **Motivo:** Evitar que uma troca temporária por symlink faça a captura, worker, retenção ou exclusão bloquear um inode externo e prosseguir sem coordenar com o lock legítimo.
+- **Implementação:** Locks de submissão/evento usam abertura relativa a descritores (`dir_fd`, `O_NOFOLLOW`), e os consumidores revalidam guards em limites de mutação. Jobs, estado e logs usam descritores verificados quando há guard; captura, worker e retenção recusam mutação após troca de lock. A exclusão confere o inode do evento, renomeia a entrada para quarentena temporária e remove pelo descritor do diretório bloqueado, preservando uma pasta irmã que ocupe o nome original.
+- **Validação:** regressões de troca de symlink, substituição após `yield`, escrita ancorada e troca de pasta real: suíte Python afetada com 132 passados e 1 ignorado. Python completo: 290 passaram, 1 ignorado, 2 falhas preexistentes de perfis ausentes no `config.yaml` (`test_config_define_llama_cpp_profile` e `test_config_llm_studio_read_timeout_is_20_minutes`) e 1 aviso de depreciação Starlette. Node completo: 106 passaram. `git diff --check` limpo.
+
+### R-032 — Abrir artefatos e limpar áudio elegível pelo painel
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-23
+- **Concluída em:** 2026-12-23
+- **Motivo:** Abrir transcrições/notas no aplicativo padrão do macOS e permitir uma verificação manual de retenção sem apagar áudio antes de haver saídas finais válidas.
+- **Implementação:** Adicionadas rotas locais seguras para abrir artefatos com `/usr/bin/open` e para executar a limpeza compartilhada com a rotina automática. O painel permite ajustar o limite somente para a execução, pede confirmação, informa o resultado e mantém **Áudio removido** visível sem alterar o status concluído. A remoção exige WAV mais recente além do limite, transcrição diarizada e notas válidas e nenhum job ativo; somente `audio/` é apagada. README, mapa e skill `limpar-material` atualizados; `config.yaml` permanece como fonte do padrão (5 dias na configuração atual).
+- **Validação:** 235 testes Python passaram, 1 foi ignorado e houve 1 aviso de depreciação Starlette; 2 falhas preexistentes em `scripts/test_notas.py::test_config_define_llama_cpp_profile` e `scripts/test_notas.py::test_config_llm_studio_read_timeout_is_20_minutes` correspondem a perfis ausentes no `config.yaml` já modificado antes da tarefa. 97 testes Node passaram. Conferência visual do painel em 1440×900 e 390×844.
+
 ### R-031 — Copiar nome literal da pasta no painel
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída
@@ -20,6 +46,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 - **Motivo:** Facilitar a cópia exata do identificador da pasta para colar em comandos e outros lugares, sem seleção manual.
 - **Implementação:** Adicionado ao lado do nome literal, em **Detalhes do job**, um botão quadrado com ícone de copiar. Ele copia a pasta exata e comunica sucesso ou falha de forma acessível, inclusive em eventos pendentes sem job. README e mapa atualizados.
 - **Validação:** 91 testes Node passaram. No baseline Python, 211 passaram, 1 foi ignorado e 3 falharam antes desta alteração: `scripts/test_limpar.py::test_main_aplica_retencao_configurada_de_oito_dias`, `scripts/test_notas.py::test_config_define_llama_cpp_profile` e `scripts/test_notas.py::test_config_llm_studio_read_timeout_is_20_minutes`; as falhas foram mantidas fora do escopo e `config.yaml` já estava modificado antes do trabalho.
+
+### R-030 — Remover evento órfão sem áudio
+- **Prioridade:** 🟢 Baixa
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-22
+- **Concluída em:** 2026-12-22
+- **Motivo:** O job `fb5bc3fafe5940b981891a6d4d4fbb4a` não pôde ser retomado porque o WAV esperado não existe; a etapa `transcrever` falhou com `FileNotFoundError`.
+- **Implementação:** Removida somente a pasta `99_material/2026_12_09_14_13_checkpoint_ralfton`, que continha apenas estado e log do processamento, sem áudio, transcrições ou notas.
+- **Validação:** Confirmada a ausência do WAV e do diretório `audio/` antes da remoção; confirmada a remoção da pasta do evento. Nenhum outro evento foi alterado.
 
 ### R-029 — Exibir o nome literal da pasta nos detalhes do painel
 - **Prioridade:** 🟡 Média
@@ -330,7 +365,9 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 
 | Data | Task | Ação |
 |---|---|---|
+| 2026-12-23 | R-032 | ✅ Concluída (abertura de transcrição/notas no app padrão e limpeza manual segura de áudio no painel) |
 | 2026-12-23 | R-031 | ✅ Concluída (botão copia o nome literal da pasta do evento; baseline Python mantém 3 falhas preexistentes registradas) |
+| 2026-12-22 | R-030 | ✅ Concluída (remoção da pasta de evento sem WAV após falha de transcrição por arquivo ausente) |
 | 2026-12-13 | R-025 | ✅ Concluída (seletor único de período com períodos relativos e intervalo personalizado) |
 | 2026-12-13 | R-024 | ✅ Concluída (URLs versionadas evitam CSS/JS antigos e corrigem o estado preso em “Conectando…”) |
 | 2026-12-13 | R-023 | ✅ Concluída (filtros múltiplos de status e intervalo inclusivo de datas no painel) |
