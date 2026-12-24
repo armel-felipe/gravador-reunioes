@@ -29,6 +29,15 @@ Cada task tem um **ID único**, **prioridade** e **status** rastreável.
 - **Implementação:** Locks de submissão/evento usam abertura relativa a descritores (`dir_fd`, `O_NOFOLLOW`), e os consumidores revalidam guards em limites de mutação. Jobs, estado e logs usam descritores verificados quando há guard; captura, worker e retenção recusam mutação após troca de lock. A exclusão confere o inode do evento, renomeia a entrada para quarentena temporária e remove pelo descritor do diretório bloqueado, preservando uma pasta irmã que ocupe o nome original.
 - **Validação:** regressões de troca de symlink, substituição após `yield`, escrita ancorada e troca de pasta real: suíte Python afetada com 132 passados e 1 ignorado. Python completo: 290 passaram, 1 ignorado, 2 falhas preexistentes de perfis ausentes no `config.yaml` (`test_config_define_llama_cpp_profile` e `test_config_llm_studio_read_timeout_is_20_minutes`) e 1 aviso de depreciação Starlette. Node completo: 106 passaram. `git diff --check` limpo.
 
+### R-035 — Abrir artefatos do painel no leitor do Orca
+- **Prioridade:** 🟡 Média
+- **Status:** ✅ Concluída
+- **Criada em:** 2026-12-24
+- **Concluída em:** 2026-12-24
+- **Motivo:** Os botões do painel abriam notas e transcrições no aplicativo padrão do macOS (VS Code), embora Felipe prefira o leitor de arquivos integrado ao Orca.
+- **Implementação:** Os botões atuais e a rota segura foram mantidos. O servidor abre o caminho já validado via `orca file open`, sem shell, com `cwd` na raiz do projeto; encontra o CLI pelo `PATH` ou pelo bundle padrão `/Applications/Orca.app/Contents/Resources/bin/orca`. CLI ausente ou com falha gera erro acessível no painel, sem fallback para o app padrão. README e mapa atualizados.
+- **Validação:** No painel real no Orca, **Abrir transcrição** e **Abrir notas** concluíram com sucesso. Suíte Python completa: 294 passaram, 1 ignorado e 2 falhas preexistentes por perfis ausentes no `config.yaml` (`test_config_define_llama_cpp_profile` e `test_config_llm_studio_read_timeout_is_20_minutes`); Node completa: 108 passaram. `git diff --check` limpo.
+
 ### R-032 — Abrir artefatos e limpar áudio elegível pelo painel
 - **Prioridade:** 🟡 Média
 - **Status:** ✅ Concluída

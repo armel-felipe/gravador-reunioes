@@ -575,7 +575,7 @@ test("mantém eventos concluídos com áudio removido e exibe o estado de reten�
   assert.match(textOf(done), /Áudio removido/);
 });
 
-test("links de artefatos viram botões que solicitam abertura no app padrão", async () => {
+test("links de artefatos viram botões que solicitam abertura no Orca", async () => {
   const event = "2026_12_23_09_00_reuniao_artefatos";
   const artifactLinks = {
     transcricao: `/api/jobs/job-kanban-1/events/${event}/artifacts/transcricao`,
@@ -617,11 +617,103 @@ test("links de artefatos viram botões que solicitam abertura no app padrão", a
   );
   assert.ok(openButtons.every((button) => button.type === "button"));
   await openButtons[0].dispatchAsync("click");
+  assert.equal(openButtons[0].disabled, false);
+  assert.equal(
+    descendants(card).find((node) => node.className === "artifact-open-status")
+      .textContent,
+    "Solicitação de abertura enviada.",
+  );
   await openButtons[1].dispatchAsync("click");
   assert.deepEqual(requests.slice(1), [
     { url: `${artifactLinks.transcricao}/open`, method: "POST" },
     { url: `${artifactLinks.notas}/open`, method: "POST" },
   ]);
+});
+
+test("abertura no Orca anuncia estado pendente e desabilita o botão até concluir", async () => {
+  const event = "2026_12_23_09_00_reuniao_artefatos";
+  const artifactLinks = {
+    transcricao: `/api/jobs/job-kanban-1/events/${event}/artifacts/transcricao`,
+  };
+  const payload = {
+    jobs: [
+      jobWith(
+        [event],
+        { [event]: { status: "completed" } },
+        "completed",
+        { [event]: artifactLinks },
+      ),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  let finishOpen;
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (_url, options = {}) => {
+      if (options.method !== "POST") {
+        return { ok: true, json: async () => payload };
+      }
+      return new Promise((resolve) => {
+        finishOpen = resolve;
+      });
+    },
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.tagName === "button" && node.textContent === "Abrir transcrição",
+  );
+  const status = descendants(card).find(
+    (node) => node.className === "artifact-open-status",
+  );
+
+  const opening = button.dispatchAsync("click");
+  assert.equal(button.disabled, true);
+  assert.equal(status.attributes.role, "status");
+  assert.equal(status.textContent, "Abrindo no Orca…");
+
+  finishOpen({ ok: true });
+  await opening;
+
+  assert.equal(button.disabled, false);
+  assert.equal(status.textContent, "Solicitação de abertura enviada.");
+});
+
+test("falha ao abrir artefato informa erro e reabilita o botão", async () => {
+  const event = "2026_12_23_09_00_reuniao_artefatos";
+  const artifactLinks = {
+    notas: `/api/jobs/job-kanban-1/events/${event}/artifacts/notas`,
+  };
+  const payload = {
+    jobs: [
+      jobWith(
+        [event],
+        { [event]: { status: "completed" } },
+        "completed",
+        { [event]: artifactLinks },
+      ),
+    ],
+    pending_events: [],
+    warnings: [],
+  };
+  const nodes = await runDashboard(payload, [], {
+    fetch: async (_url, options = {}) => ({
+      ok: options.method !== "POST",
+      json: async () => payload,
+    }),
+  });
+  const card = nodes.get("lane-done-items").children[0];
+  const button = descendants(card).find(
+    (node) => node.tagName === "button" && node.textContent === "Abrir notas",
+  );
+  const status = descendants(card).find(
+    (node) => node.className === "artifact-open-status",
+  );
+
+  await button.dispatchAsync("click");
+
+  assert.equal(button.disabled, false);
+  assert.equal(status.textContent, "Não foi possível abrir este arquivo.");
+  assert.equal(status.className, "artifact-open-status error");
 });
 
 test("inicializa dias da retenção uma vez e respeita cancelamento da confirmação", async () => {

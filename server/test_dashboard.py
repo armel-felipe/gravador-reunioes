@@ -514,34 +514,249 @@ def test_artifact_route_rejeita_jobs_root_simbolico(tmp_path):
     assert response.status_code == 404
 
 
-def test_open_artifacts_inicia_app_padrao_com_caminhos_validados(
+def test_open_artifacts_abre_no_orca_com_caminhos_validados(
     tmp_path, monkeypatch
 ):
     _project(tmp_path)
     job = _job(tmp_path)
     transcription, notes = _final_artifacts(tmp_path)
-    launched = []
+    commands = []
+    fallbacks = []
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/opt/homebrew/bin/orca" if name == "orca" else None,
+    )
+
+    def run(command, **kwargs):
+        commands.append((command, kwargs))
+
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "run",
+        run,
+    )
     monkeypatch.setattr(
         dashboard_module.subprocess,
         "Popen",
-        lambda command, **kwargs: launched.append((command, kwargs)),
+        lambda command, **kwargs: fallbacks.append((command, kwargs)),
     )
     client = _client(tmp_path)
 
-    for artifact, expected_path in (
-        ("transcricao", transcription),
-        ("notas", notes),
-    ):
+    for artifact in ("transcricao", "notas"):
         response = client.post(
             f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/{artifact}/open"
         )
         assert response.status_code == 202
 
-    assert [command for command, _ in launched] == [
-        ["/usr/bin/open", str(transcription.resolve())],
-        ["/usr/bin/open", str(notes.resolve())],
+    assert commands == [
+        (
+            [
+                "/opt/homebrew/bin/orca",
+                "file",
+                "open",
+                str(transcription.resolve()),
+                "--focus",
+                "--json",
+            ],
+            {
+                "cwd": tmp_path,
+                "check": True,
+                "capture_output": True,
+                "text": True,
+            },
+        ),
+        (
+            [
+                "/opt/homebrew/bin/orca",
+                "file",
+                "open",
+                str(notes.resolve()),
+                "--focus",
+                "--json",
+            ],
+            {
+                "cwd": tmp_path,
+                "check": True,
+                "capture_output": True,
+                "text": True,
+            },
+        ),
     ]
-    assert all(kwargs == {"close_fds": True} for _, kwargs in launched)
+    assert fallbacks == []
+
+
+def test_open_artifacts_aceita_caminho_com_espacos_e_unicode(tmp_path, monkeypatch):
+    project_root = tmp_path / "projeto com café"
+    project_root.mkdir()
+    _project(project_root)
+    job = _job(project_root)
+    transcription, _ = _final_artifacts(project_root)
+    commands = []
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/opt/homebrew/bin/orca" if name == "orca" else None,
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append((command, kwargs)),
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: pytest.fail("não deve usar o app padrão"),
+    )
+
+    response = _client(project_root).post(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao/open"
+    )
+
+    assert response.status_code == 202
+    assert commands == [
+        (
+            [
+                "/opt/homebrew/bin/orca",
+                "file",
+                "open",
+                str(transcription.resolve()),
+                "--focus",
+                "--json",
+            ],
+            {
+                "cwd": project_root,
+                "check": True,
+                "capture_output": True,
+                "text": True,
+            },
+        )
+    ]
+
+
+def test_open_artifacts_retorna_erro_quando_orca_indisponivel(
+    tmp_path, monkeypatch
+):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    _final_artifacts(tmp_path)
+    launched = []
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    monkeypatch.setattr(
+        dashboard_module,
+        "ORCA_BUNDLE_CLI",
+        tmp_path / "Orca.app/Contents/Resources/bin/orca",
+        raising=False,
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "run",
+        lambda *args, **kwargs: launched.append((args, kwargs)),
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: launched.append((args, kwargs)),
+    )
+
+    response = _client(tmp_path).post(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/notas/open"
+    )
+
+    assert response.status_code == 503
+    assert launched == []
+
+
+def test_open_artifacts_usa_cli_embutido_quando_orca_falta_no_path(
+    tmp_path, monkeypatch
+):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    transcription, _ = _final_artifacts(tmp_path)
+    embedded_cli = (
+        tmp_path / "Orca.app/Contents/Resources/bin/orca"
+    )
+    embedded_cli.parent.mkdir(parents=True)
+    embedded_cli.write_text("#!/bin/sh\n", encoding="utf-8")
+    commands = []
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    monkeypatch.setattr(
+        dashboard_module,
+        "ORCA_BUNDLE_CLI",
+        embedded_cli,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append((command, kwargs)),
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: pytest.fail("não deve usar o app padrão"),
+    )
+
+    response = _client(tmp_path).post(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/transcricao/open"
+    )
+
+    assert response.status_code == 202
+    assert commands[0][0] == [
+        str(embedded_cli),
+        "file",
+        "open",
+        str(transcription.resolve()),
+        "--focus",
+        "--json",
+    ]
+    assert commands[0][1] == {
+        "cwd": tmp_path,
+        "check": True,
+        "capture_output": True,
+        "text": True,
+    }
+
+
+def test_open_artifacts_retorna_erro_quando_orca_falha_sem_fallback(
+    tmp_path, monkeypatch
+):
+    _project(tmp_path)
+    job = _job(tmp_path)
+    _, notes = _final_artifacts(tmp_path)
+    commands = []
+    fallbacks = []
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/opt/homebrew/bin/orca" if name == "orca" else None,
+    )
+
+    def run(command, **kwargs):
+        commands.append((command, kwargs))
+        raise dashboard_module.subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(dashboard_module.subprocess, "run", run)
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "Popen",
+        lambda *args, **kwargs: fallbacks.append((args, kwargs)),
+    )
+
+    response = _client(tmp_path).post(
+        f"/api/jobs/{job['job_id']}/events/{EVENT}/artifacts/notas/open"
+    )
+
+    assert response.status_code == 503
+    assert commands[0][0] == [
+        "/opt/homebrew/bin/orca",
+        "file",
+        "open",
+        str(notes.resolve()),
+        "--focus",
+        "--json",
+    ]
+    assert fallbacks == []
 
 
 def test_open_artifact_rejeita_job_evento_tipo_e_symlink_invalidos(
@@ -556,8 +771,18 @@ def test_open_artifact_rejeita_job_evento_tipo_e_symlink_invalidos(
     transcription.symlink_to(outside)
     launched = []
     monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/opt/homebrew/bin/orca" if name == "orca" else None,
+    )
+    monkeypatch.setattr(
         dashboard_module.subprocess,
         "Popen",
+        lambda command, **kwargs: launched.append(command),
+    )
+    monkeypatch.setattr(
+        dashboard_module.subprocess,
+        "run",
         lambda command, **kwargs: launched.append(command),
     )
     client = _client(tmp_path)

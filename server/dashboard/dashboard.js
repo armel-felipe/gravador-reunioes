@@ -156,7 +156,7 @@ function renderArtifacts(container, artifacts) {
     status.setAttribute("aria-live", "polite");
     button.addEventListener("click", async () => {
       button.disabled = true;
-      status.textContent = "Abrindo no aplicativo padrão…";
+      status.textContent = "Abrindo no Orca…";
       try {
         const response = await fetch(`${artifacts[artifact]}/open`, {
           method: "POST",

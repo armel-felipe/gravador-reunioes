@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -32,6 +33,9 @@ ARTIFACT_STAGES = {
 ACTIVE_JOB_STATUSES = {"queued", "running", "awaiting_speaker_review"}
 MAX_DASHBOARD_JOBS = 20
 DASHBOARD_DIR = Path(__file__).with_name("dashboard")
+ORCA_BUNDLE_CLI = Path(
+    "/Applications/Orca.app/Contents/Resources/bin/orca"
+)
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 9999
 
@@ -271,13 +275,30 @@ def create_dashboard_router(project_root: Path) -> APIRouter:
             raise HTTPException(status_code=404, detail="evento não encontrado")
         path = _artifact_path(project_root, event, artifact)
         try:
-            subprocess.Popen(
-                ["/usr/bin/open", str(path)],
-                close_fds=True,
+            executable = shutil.which("orca")
+            if not executable and ORCA_BUNDLE_CLI.is_file():
+                executable = str(ORCA_BUNDLE_CLI)
+            if not executable:
+                raise FileNotFoundError("orca CLI indisponível")
+            await run_in_threadpool(
+                subprocess.run,
+                [
+                    executable,
+                    "file",
+                    "open",
+                    str(path),
+                    "--focus",
+                    "--json",
+                ],
+                cwd=project_root,
+                check=True,
+                capture_output=True,
+                text=True,
             )
-        except OSError:
+        except (OSError, subprocess.CalledProcessError):
             raise HTTPException(
-                status_code=500, detail="não foi possível abrir o artefato"
+                status_code=503,
+                detail="não foi possível abrir o artefato no Orca",
             )
         return {"status": "opening"}
 
